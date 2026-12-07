@@ -1,102 +1,46 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
-import { logContact, undoLastContact } from '../../db/live'
 import {
-  ACTION_LABELS,
-  CONTACT_RESULT_LABELS,
+  doesContactEndRally,
+  logContact,
+  shouldSwitchTeamSide,
+  undoLastContact,
+} from '../../db/live'
+import {
+  EVALUATION_LABELS,
+  ERROR_TYPE_LABELS,
   LEGACY_OUTCOME_LABELS,
+  SKILL_LABELS,
 } from '../../db/types'
-import type { Action, Contact, ContactActionOption, ContactResult, GameSet, ID, Match, Player, Team } from '../../db/types'
+import type {
+  Contact,
+  ErrorType,
+  EvaluationCode,
+  GameSet,
+  ID,
+  Match,
+  Player,
+  SkillCode,
+  Team,
+} from '../../db/types'
 
-const ACTIONS: (ContactActionOption & { label: string })[] = [
-  {
-    value: 'serve',
-    label: ACTION_LABELS.serve,
-    results: [
-      { value: 'serve_in_play', label: CONTACT_RESULT_LABELS.serve_in_play },
-      { value: 'serve_missed', label: CONTACT_RESULT_LABELS.serve_missed },
-      { value: 'serve_ace', label: CONTACT_RESULT_LABELS.serve_ace },
-    ],
-  },
-  {
-    value: 'receive',
-    label: ACTION_LABELS.receive,
-    results: [
-      { value: 'receive_excellent', label: CONTACT_RESULT_LABELS.receive_excellent },
-      { value: 'receive_good', label: CONTACT_RESULT_LABELS.receive_good },
-      { value: 'receive_moderate', label: CONTACT_RESULT_LABELS.receive_moderate },
-      { value: 'receive_bad', label: CONTACT_RESULT_LABELS.receive_bad },
-    ],
-  },
-  {
-    value: 'attack',
-    label: ACTION_LABELS.attack,
-    results: [
-      { value: 'attack_point', label: CONTACT_RESULT_LABELS.attack_point },
-      { value: 'attack_blocked', label: CONTACT_RESULT_LABELS.attack_blocked },
-      { value: 'attack_block_touch', label: CONTACT_RESULT_LABELS.attack_block_touch },
-      { value: 'attack_easy', label: CONTACT_RESULT_LABELS.attack_easy },
-      { value: 'attack_difficult', label: CONTACT_RESULT_LABELS.attack_difficult },
-    ],
-  },
-  {
-    value: 'block',
-    label: ACTION_LABELS.block,
-    results: [
-      { value: 'block_broken', label: CONTACT_RESULT_LABELS.block_broken },
-      { value: 'block_point', label: CONTACT_RESULT_LABELS.block_point },
-      { value: 'block_out', label: CONTACT_RESULT_LABELS.block_out },
-    ],
-  },
-  {
-    value: 'dig',
-    label: ACTION_LABELS.dig,
-    results: [
-      { value: 'dig_excellent', label: CONTACT_RESULT_LABELS.dig_excellent },
-      { value: 'dig_good', label: CONTACT_RESULT_LABELS.dig_good },
-      { value: 'dig_moderate', label: CONTACT_RESULT_LABELS.dig_moderate },
-      { value: 'dig_bad', label: CONTACT_RESULT_LABELS.dig_bad },
-    ],
-  },
-  {
-    value: 'freeball',
-    label: ACTION_LABELS.freeball,
-    results: [
-      { value: 'freeball_good', label: CONTACT_RESULT_LABELS.freeball_good },
-      { value: 'freeball_bad', label: CONTACT_RESULT_LABELS.freeball_bad },
-    ],
-  },
-  {
-    value: 'error',
-    label: ACTION_LABELS.error,
-    results: [
-      { value: 'error_net_touch', label: CONTACT_RESULT_LABELS.error_net_touch },
-      { value: 'error_violation', label: CONTACT_RESULT_LABELS.error_violation },
-      { value: 'error_bad_contact', label: CONTACT_RESULT_LABELS.error_bad_contact },
-      { value: 'error_foot_fault', label: CONTACT_RESULT_LABELS.error_foot_fault },
-    ],
-  },
-]
-
-const RALLY_ENDING_RESULTS: ContactResult[] = [
-  'serve_missed',
-  'serve_ace',
-  'attack_point',
-  'attack_blocked',
-  'block_point',
-  'block_out',
-  'error_net_touch',
-  'error_violation',
-  'error_bad_contact',
-  'error_foot_fault',
-]
-const SWITCHING_RESULTS: ContactResult[] = [
-  'serve_in_play',
-  'attack_easy',
-  'attack_difficult',
-  'freeball_good',
-  'freeball_bad',
+const SKILLS: SkillCode[] = ['S', 'R', 'A', 'B', 'D', 'F']
+const ERROR_SKILLS: SkillCode[] = ['S', 'R', 'A', 'B', 'D', 'E', 'F']
+const EVALUATIONS: Record<Exclude<SkillCode, 'E'>, EvaluationCode[]> = {
+  S: ['/', '-', '+', '#', '!'],
+  R: ['/', '-', '+', '#', '!'],
+  A: ['/', '-', '!', '+', '#'],
+  B: ['/', '-', '+', '#', '!'],
+  D: ['/', '-', '#', '+', '!'],
+  F: ['/', '!', '-', '+', '#'],
+}
+const ERROR_TYPES: ErrorType[] = [
+  'serve_fault',
+  'net_touch',
+  'violation',
+  'bad_contact',
+  'foot_fault',
 ]
 
 interface Props {
@@ -135,7 +79,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [pendingServer, setPendingServer] = useState<{ setId: ID; teamId: ID } | null>(null)
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
   const [playerId, setPlayerId] = useState<ID | undefined>()
-  const [action, setAction] = useState<Action | null>(null)
+  const [selectedSkill, setSelectedSkill] = useState<SkillCode | 'error' | null>(null)
+  const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
+  const [errorType, setErrorType] = useState<ErrorType | null>(null)
   const [busy, setBusy] = useState(false)
 
   const servingTeamId =
@@ -150,7 +96,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setPrevRallyKey(rallyKey)
     if (!openRally && servingTeamId) {
       setTeamSide(servingTeamId === match.homeTeamId ? 'home' : 'away')
-      setAction('serve')
+      setSelectedSkill('S')
+      setErrorSkillCode(null)
+      setErrorType(null)
       setPlayerId(undefined)
     }
   }
@@ -158,7 +106,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   function chooseServer(teamId: ID) {
     setPendingServer({ setId: set.id, teamId })
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
-    setAction('serve')
+    setSelectedSkill('S')
     setPlayerId(undefined)
   }
 
@@ -168,7 +116,10 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const awayScore = lastDone?.awayScoreAfter ?? 0
   const players = (teamSide === 'home' ? homePlayers : awayPlayers).filter((p) => p.active)
   const selectedTeam = teamSide === 'home' ? home : away
-  const selectedAction = ACTIONS.find((option) => option.value === action)
+  const errorTypes =
+    errorSkillCode === 'S'
+      ? ERROR_TYPES
+      : ERROR_TYPES.filter((type) => type !== 'serve_fault')
   const playerById = new Map<ID, Player>(
     [...homePlayers, ...awayPlayers].map((p) => [p.id, p]),
   )
@@ -177,8 +128,12 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     [away.id, away],
   ])
 
-  async function commit(result: ContactResult) {
-    if (!action || !servingTeamId || busy) return
+  async function commit(
+    skillCode: SkillCode,
+    evaluationCode: EvaluationCode,
+    selectedErrorType?: ErrorType,
+  ) {
+    if (!servingTeamId || busy) return
     setBusy(true)
     try {
       await logContact({
@@ -187,15 +142,18 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         servingTeamId,
         teamId: teamSide === 'home' ? match.homeTeamId : match.awayTeamId,
         playerId,
-        action,
-        result,
+        skillCode,
+        evaluationCode,
+        errorType: selectedErrorType,
       })
       setPlayerId(undefined)
-      if (!RALLY_ENDING_RESULTS.includes(result)) {
-        if (SWITCHING_RESULTS.includes(result)) {
+      if (!doesContactEndRally(skillCode, evaluationCode)) {
+        if (shouldSwitchTeamSide(skillCode, evaluationCode)) {
           setTeamSide((s) => (s === 'home' ? 'away' : 'home'))
         }
-        setAction(null)
+        setSelectedSkill(null)
+        setErrorSkillCode(null)
+        setErrorType(null)
       }
     } finally {
       setBusy(false)
@@ -284,41 +242,105 @@ export default function LiveTracker({ match, set, home, away }: Props) {
             </div>
           </div>
 
-          {/* Action grid */}
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-              Action
+              Skill code
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {ACTIONS.map((a) => (
+              {SKILLS.map((code) => (
                 <PickButton
-                  key={a.value}
-                  active={action === a.value}
-                  onClick={() => setAction(a.value)}
+                  key={code}
+                  active={selectedSkill === code}
+                  onClick={() => {
+                    setSelectedSkill(code)
+                    setErrorSkillCode(null)
+                    setErrorType(null)
+                  }}
                 >
-                  {a.label}
+                  {code} — {SKILL_LABELS[code]}
                 </PickButton>
               ))}
+              <PickButton
+                active={selectedSkill === 'error'}
+                onClick={() => {
+                  setSelectedSkill('error')
+                  setErrorSkillCode(null)
+                  setErrorType(null)
+                }}
+              >
+                Error
+              </PickButton>
             </div>
           </div>
 
-          {selectedAction && (
+          {selectedSkill && selectedSkill !== 'error' && selectedSkill !== 'E' && (
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                {selectedAction.label} result
+                {selectedSkill} evaluation — {SKILL_LABELS[selectedSkill]}
               </p>
               <div className="grid grid-cols-2 gap-2">
-                {selectedAction.results.map((result) => (
+                {EVALUATIONS[selectedSkill].map((evaluationCode) => (
                   <button
-                    key={result.value}
-                    onClick={() => commit(result.value)}
+                    key={evaluationCode}
+                    onClick={() => commit(selectedSkill, evaluationCode)}
                     disabled={busy}
                     className="rounded-lg bg-slate-600 py-3 px-2 font-semibold hover:bg-slate-500 disabled:opacity-40"
                   >
-                    {result.label}
+                    {selectedSkill}{evaluationCode} — {EVALUATION_LABELS[selectedSkill][evaluationCode]}
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {selectedSkill === 'error' && (
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                  Skill with the fault
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {ERROR_SKILLS.map((code) => (
+                    <PickButton
+                      key={code}
+                      active={errorSkillCode === code}
+                      onClick={() => {
+                        setErrorSkillCode(code)
+                        setErrorType(null)
+                      }}
+                    >
+                      {code} — {SKILL_LABELS[code]}
+                    </PickButton>
+                  ))}
+                </div>
+              </div>
+              {errorSkillCode && (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                    Error type
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {errorTypes.map((type) => (
+                      <PickButton
+                        key={type}
+                        active={errorType === type}
+                        onClick={() => setErrorType(type)}
+                      >
+                        {ERROR_TYPE_LABELS[type]}
+                      </PickButton>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {errorSkillCode && errorType && (
+                <button
+                  onClick={() => commit(errorSkillCode, '=', errorType)}
+                  disabled={busy}
+                  className="w-full rounded-lg bg-red-700 py-3 font-bold hover:bg-red-600 disabled:opacity-40"
+                >
+                  Record {errorSkillCode}= — {ERROR_TYPE_LABELS[errorType]}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -341,12 +363,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                       <span className="text-slate-500">{c.seq}.</span>{' '}
                       <span className="font-medium">{team?.name}</span>
                       {player ? ` #${player.number}` : ''} ·{' '}
-                      {c.action === 'set' ? 'Set (old)' : ACTION_LABELS[c.action]}
-                      {c.result
-                        ? ` · ${CONTACT_RESULT_LABELS[c.result]}`
-                        : c.outcome
-                          ? ` · ${LEGACY_OUTCOME_LABELS[c.outcome]}${c.rating !== undefined ? ` (${c.rating})` : ''}`
-                          : ''}
+                      {c.skillCode && c.evaluationCode
+                        ? `${c.skillCode}${c.evaluationCode} — ${EVALUATION_LABELS[c.skillCode][c.evaluationCode] ?? ''}${c.errorType ? ` (${ERROR_TYPE_LABELS[c.errorType]})` : ''}`
+                        : `Legacy ${c.action ?? ''} ${c.result ?? ''} ${c.outcome ? LEGACY_OUTCOME_LABELS[c.outcome] : ''}${c.rating !== undefined ? ` (${c.rating})` : ''}`}
                     </li>
                   )
                 })}

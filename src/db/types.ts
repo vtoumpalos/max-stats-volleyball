@@ -48,19 +48,26 @@ export interface Rally {
   awayScoreAfter?: number
 }
 
-export type ContactResultByAction = {
-  serve: 'serve_in_play' | 'serve_missed' | 'serve_ace'
-  receive: 'receive_excellent' | 'receive_good' | 'receive_moderate' | 'receive_bad'
-  attack: 'attack_point' | 'attack_blocked' | 'attack_block_touch' | 'attack_easy' | 'attack_difficult'
-  block: 'block_broken' | 'block_point' | 'block_out'
-  dig: 'dig_excellent' | 'dig_good' | 'dig_moderate' | 'dig_bad'
-  freeball: 'freeball_good' | 'freeball_bad'
-  error: 'error_net_touch' | 'error_violation' | 'error_bad_contact' | 'error_foot_fault'
-}
-
-export type Action = keyof ContactResultByAction
-export type ContactResult = ContactResultByAction[Action]
+export type SkillCode = 'S' | 'R' | 'A' | 'B' | 'D' | 'E' | 'F'
+export type EvaluationCode = '=' | '/' | '-' | '+' | '#' | '!'
+export type ErrorType =
+  | 'serve_fault'
+  | 'net_touch'
+  | 'violation'
+  | 'bad_contact'
+  | 'foot_fault'
 export type Outcome = 'point' | 'continue' | 'error'
+
+export type LegacyAction = 'serve' | 'receive' | 'set' | 'attack' | 'block' | 'dig' | 'freeball' | 'error'
+export type LegacyResult =
+  | 'serve_in_play' | 'serve_missed' | 'serve_ace'
+  | 'receive_excellent' | 'receive_good' | 'receive_moderate' | 'receive_bad'
+  | 'attack_point' | 'attack_blocked' | 'attack_block_touch' | 'attack_easy' | 'attack_difficult'
+  | 'block_broken' | 'block_point' | 'block_out'
+  | 'dig_excellent' | 'dig_good' | 'dig_moderate' | 'dig_bad'
+  | 'freeball_good' | 'freeball_bad'
+  | 'error_net_touch' | 'error_violation' | 'error_bad_contact' | 'error_foot_fault'
+
 export interface Contact {
   id: ID
   matchId: ID
@@ -69,59 +76,96 @@ export interface Contact {
   seq: number // order within the rally
   teamId: ID
   playerId?: ID
-  action: Action | 'set'
-  result?: ContactResult
+  skillCode?: SkillCode
+  evaluationCode?: EvaluationCode
+  errorType?: ErrorType
+  action?: LegacyAction
+  result?: LegacyResult
   outcome?: Outcome
   rating?: 0 | 1 | 2 | 3
   fromZone?: number
   toZone?: number
 }
 
-export const ACTION_LABELS: Record<Action, string> = {
-  serve: 'Serve',
-  receive: 'Receive',
-  attack: 'Attack',
-  block: 'Block',
-  dig: 'Dig',
-  freeball: 'Free ball',
-  error: 'Error',
+export const SKILL_LABELS: Record<SkillCode, string> = {
+  S: 'Serve',
+  R: 'Reception',
+  A: 'Attack',
+  B: 'Block',
+  D: 'Dig',
+  E: 'Set',
+  F: 'Freeball',
 }
 
-export const CONTACT_RESULT_LABELS: Record<ContactResult, string> = {
-  serve_in_play: 'In play',
-  serve_missed: 'Missed serve',
-  serve_ace: 'Ace',
-  receive_excellent: 'Excellent',
-  receive_good: 'Good',
-  receive_moderate: 'Moderate',
-  receive_bad: 'Bad',
-  attack_point: 'Point',
-  attack_blocked: 'Blocked for point',
-  attack_block_touch: 'Block touch, rally continues',
-  attack_easy: 'Easy attack, rally continues',
-  attack_difficult: 'Difficult attack, rally continues',
-  block_broken: 'Broken block, rally continues',
-  block_point: 'Block point',
-  block_out: 'Block-out',
-  dig_excellent: 'Excellent',
-  dig_good: 'Good',
-  dig_moderate: 'Moderate',
-  dig_bad: 'Bad',
-  freeball_good: 'Good pass',
-  freeball_bad: 'Bad pass',
-  error_net_touch: 'Net touch',
-  error_violation: 'Violation / overreach',
-  error_bad_contact: 'Bad contact',
-  error_foot_fault: 'Foot fault',
+export const EVALUATION_LABELS: Record<SkillCode, Partial<Record<EvaluationCode, string>>> = {
+  S: {
+    '=': 'Error',
+    '/': 'Positive, no attack',
+    '-': 'Negative, opponent free attack',
+    '+': 'Positive, opponent some attack',
+    '#': 'Ace',
+    '!': 'OK, no first tempo possible',
+  },
+  R: {
+    '=': 'Error',
+    '/': 'Poor, no attack',
+    '-': 'Negative, limited attack',
+    '+': 'Positive, attack',
+    '#': 'Perfect pass',
+    '!': 'OK, no first tempo possible',
+  },
+  A: {
+    '=': 'Error',
+    '/': 'Blocked',
+    '-': 'Poor, easily dug',
+    '!': 'Blocked for reattack',
+    '+': 'Positive, good attack',
+    '#': 'Winning attack',
+  },
+  B: {
+    '=': 'Error',
+    '/': 'Invasion',
+    '-': 'Poor, opposition to replay',
+    '+': 'Positive, block touch',
+    '#': 'Winning block',
+    '!': 'Poor, opposition to replay',
+  },
+  D: {
+    '=': 'Error',
+    '/': 'Ball directly back over net',
+    '-': 'No structured attack possible',
+    '#': 'Perfect dig',
+    '+': 'Good dig',
+    '!': 'OK, no first tempo possible',
+  },
+  E: {
+    '=': 'Error',
+    '/': 'Poor',
+    '-': 'Poor',
+    '+': 'Positive',
+    '#': 'Perfect',
+    '!': 'OK',
+  },
+  F: {
+    '=': 'Error',
+    '/': 'Poor',
+    '!': 'OK, no first tempo possible',
+    '-': 'OK, only high set possible',
+    '+': 'Good',
+    '#': 'Perfect',
+  },
+}
+
+export const ERROR_TYPE_LABELS: Record<ErrorType, string> = {
+  serve_fault: 'Missed serve',
+  net_touch: 'Net touch',
+  violation: 'Violation / overreach',
+  bad_contact: 'Bad contact',
+  foot_fault: 'Foot fault',
 }
 
 export const LEGACY_OUTCOME_LABELS: Record<Outcome, string> = {
   point: 'Point',
   continue: 'Continue',
   error: 'Error',
-}
-
-export interface ContactActionOption<A extends Action = Action> {
-  value: A
-  results: { value: ContactResultByAction[A]; label: string }[]
 }

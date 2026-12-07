@@ -3,9 +3,10 @@ import { db } from '../../db/db'
 import { endMatchNow } from '../../db/live'
 import LiveTracker from './LiveTracker'
 import {
-  ACTION_LABELS,
-  CONTACT_RESULT_LABELS,
+  EVALUATION_LABELS,
+  ERROR_TYPE_LABELS,
   LEGACY_OUTCOME_LABELS,
+  SKILL_LABELS,
 } from '../../db/types'
 import type { Contact, GameSet, ID, Player, Rally } from '../../db/types'
 
@@ -13,7 +14,7 @@ interface PlayerSetStats {
   teamId: ID
   playerId?: ID
   total: number
-  actionResults: Map<Contact['action'], Map<string, number>>
+  events: Map<string, number>
 }
 
 function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
@@ -27,29 +28,22 @@ function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
         teamId: contact.teamId,
         playerId: contact.playerId,
         total: 0,
-        actionResults: new Map(),
+        events: new Map(),
       }
       summaries.set(key, stats)
     }
 
     stats.total++
-    let resultCounts = stats.actionResults.get(contact.action)
-    if (!resultCounts) {
-      resultCounts = new Map()
-      stats.actionResults.set(contact.action, resultCounts)
-    }
-    const resultLabel = contact.result
-      ? CONTACT_RESULT_LABELS[contact.result]
-      : contact.outcome
-        ? `${LEGACY_OUTCOME_LABELS[contact.outcome]}${contact.rating !== undefined ? ` (${contact.rating})` : ''}`
-        : 'Recorded'
-    resultCounts.set(resultLabel, (resultCounts.get(resultLabel) ?? 0) + 1)
+    const label =
+      contact.skillCode && contact.evaluationCode
+        ? `${contact.skillCode}${contact.evaluationCode} — ${SKILL_LABELS[contact.skillCode]}: ${EVALUATION_LABELS[contact.skillCode][contact.evaluationCode] ?? ''}${contact.errorType ? ` (${ERROR_TYPE_LABELS[contact.errorType]})` : ''}`
+        : `Legacy ${contact.action ?? 'contact'}: ${
+            contact.result?.replaceAll('_', ' ') ??
+            (contact.outcome ? LEGACY_OUTCOME_LABELS[contact.outcome] : 'recorded')
+          }${contact.rating !== undefined ? ` (${contact.rating})` : ''}`
+    stats.events.set(label, (stats.events.get(label) ?? 0) + 1)
   }
   return [...summaries.values()]
-}
-
-function actionLabel(action: Contact['action']): string {
-  return action === 'set' ? 'Set (old records)' : ACTION_LABELS[action]
 }
 
 interface Props {
@@ -243,10 +237,9 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
                                 </span>
                               </div>
                               <ul className="mt-2 space-y-1 text-sm">
-                                {Array.from(row.actionResults, ([action, results]) => (
-                                  <li key={action}>
-                                    <span className="text-slate-400">{actionLabel(action)}:</span>{' '}
-                                    {Array.from(results, ([label, count]) => `${label} ×${count}`).join(' · ')}
+                                {Array.from(row.events, ([label, count]) => (
+                                  <li key={label}>
+                                    {label} ×{count}
                                   </li>
                                 ))}
                               </ul>

@@ -1,5 +1,13 @@
 import { db } from './db'
-import type { Action, ContactResult, GameSet, ID, Match, Rally } from './types'
+import type {
+  ErrorType,
+  EvaluationCode,
+  GameSet,
+  ID,
+  Match,
+  Rally,
+  SkillCode,
+} from './types'
 
 export interface LogContactInput {
   match: Match
@@ -7,8 +15,35 @@ export interface LogContactInput {
   servingTeamId: ID
   teamId: ID
   playerId?: ID
-  action: Action
-  result: ContactResult
+  skillCode: SkillCode
+  evaluationCode: EvaluationCode
+  errorType?: ErrorType
+}
+
+export function shouldSwitchTeamSide(
+  skillCode: SkillCode,
+  evaluationCode: EvaluationCode,
+): boolean {
+  if (evaluationCode === '=') return false
+  if (skillCode === 'S' || skillCode === 'F') return true
+  if (skillCode === 'A') return evaluationCode === '-' || evaluationCode === '+'
+  if (skillCode === 'B') return evaluationCode === '!'
+  return skillCode === 'D' && evaluationCode === '/'
+}
+
+export function doesContactEndRally(
+  skillCode: SkillCode,
+  evaluationCode: EvaluationCode,
+): boolean {
+  return (
+    evaluationCode === '=' ||
+    (skillCode === 'S' && evaluationCode === '#') ||
+    (skillCode === 'A' && (evaluationCode === '/' || evaluationCode === '#')) ||
+    (skillCode === 'B' &&
+      (evaluationCode === '/' ||
+        evaluationCode === '#' ||
+        evaluationCode === '-'))
+  )
 }
 
 function neededSetWins(bestOf: 3 | 5): number {
@@ -21,18 +56,20 @@ function rallyWinner(input: LogContactInput): ID | undefined {
       ? input.match.awayTeamId
       : input.match.homeTeamId
 
-  switch (input.result) {
-    case 'serve_ace':
-    case 'attack_point':
-    case 'block_point':
+  if (!doesContactEndRally(input.skillCode, input.evaluationCode)) {
+    return undefined
+  }
+  if (input.evaluationCode === '=' || (input.skillCode === 'B' && input.evaluationCode === '/')) {
+    return otherTeamId
+  }
+
+  switch (`${input.skillCode}${input.evaluationCode}`) {
+    case 'S#':
+    case 'A#':
+    case 'B#':
       return input.teamId
-    case 'serve_missed':
-    case 'attack_blocked':
-    case 'block_out':
-    case 'error_net_touch':
-    case 'error_violation':
-    case 'error_bad_contact':
-    case 'error_foot_fault':
+    case 'A/':
+    case 'B-':
       return otherTeamId
     default:
       return undefined
@@ -77,8 +114,9 @@ export async function logContact(input: LogContactInput): Promise<void> {
       seq: contactCount + 1,
       teamId: input.teamId,
       playerId: input.playerId,
-      action: input.action,
-      result: input.result,
+      skillCode: input.skillCode,
+      evaluationCode: input.evaluationCode,
+      errorType: input.errorType,
     })
 
     const winnerTeamId = rallyWinner(input)
