@@ -1,0 +1,158 @@
+import { db } from './db'
+import type { Action, GameSet, ID, Match, Outcome, Rally } from './types'
+
+export interface LogContactInput {
+  match: Match
+  set: GameSet
+  servingTeamId: ID
+  teamId: ID
+  playerId?: ID
+  action: Action
+  outcome: Outcome
+  rating?: 0 | 1 | 2 | 3
+}
+
+function neededSetWins(bestOf: 3 | 5): number {
+  return Math.ceil(bestOf / 2)
+}
+
+function lastCompleted(rallies: Rally[]): Rally | undefined {
+  for (let i = rallies.length - 1; i >= 0; i--) {
+    if (rallies[i].winnerTeamId) return rallies[i]
+  }
+  return undefined
+}
+
+/**
+ * Records one contact. If the contact ends the rally (point/error) it also
+ * updates the score, completes the set when won, opens the next set, and
+ * completes the match once a team has the needed set wins.
+ */
+export async function logContact(input: LogContactInput): Promise<void> {
+  const { match, set } = input
+  await db.transaction('rw', db.matches, db.sets, db.rallies, db.contacts, async () => {
+    const rallies = await db.rallies.where('setId').equals(set.id).sortBy('seq')
+    const last = rallies[rallies.length - 1]
+    let rally = last && !last.winnerTeamId ? last : undefined
+    if (!rally) {
+      rally = {
+        id: crypto.randomUUID(),
+        matchId: match.id,
+        setId: set.id,
+        seq: (last?.seq ?? 0) + 1,
+        servingTeamId: input.servingTeamId,
+      }
+      await db.rallies.add(rally)
+    }
+
+    const contactCount = await db.contacts.where('rallyId').equals(rally.id).count()
+    await db.contacts.add({
+      id: crypto.randomUUID(),
+      matchId: match.id,
+      setId: set.id,
+      rallyId: rally.id,
+      seq: contactCount + 1,
+      teamId: input.teamId,
+      playerId: input.playerId,
+      action: input.action,
+      outcome: input.outcome,
+      rating: input.rating,
+    })
+
+    if (input.outcome === 'continue') return
+
+    const winnerTeamId =
+      input.outcome === 'point'
+        ? input.teamId
+        : input.teamId === match.homeTeamId
+          ? match.awayTeamId
+          : match.homeTeamId
+
+    const prev = lastCompleted(rallies.filter((r) => r.id !== rally.id))
+    let home = prev?.homeScoreAfter ?? 0
+    let away = prev?.awayScoreAfter ?? 0
+    if (winnerTeamId === match.homeTeamId) home++
+    else away++
+    await db.rallies.update(rally.id, {
+      winnerTeamId,
+      homeScoreAfter: home,
+      awayScoreAfter: away,
+    })
+
+    const setOver =
+      (home >= set.pointsToWin || away >= set.pointsToWin) && Math.abs(home - away) >= 2
+    if (!setOver) return
+    await db.sets.update(set.id, { status: 'completed' })
+
+    let homeWins = 0
+    let awayWins = 0
+    const allSets = await db.sets.where('matchId').equals(match.id).sortBy('number')
+    for (const s of allSets) {
+      if (s.status !== 'completed') continue
+      const sr = await db.rallies.where('setId').equals(s.id).sortBy('seq')
+      const final = lastCompleted(sr)
+      if (!final) continue
+      if ((final.homeScoreAfter ?? 0) > (final.awayScoreAfter ?? 0)) homeWins++
+      else awayWins++
+    }
+
+    const needed = neededSetWins(match.bestOf)
+    if (homeWins >= needed || awayWins >= needed) {
+      await db.matches.update(match.id, { status: 'completed' })
+    } else {
+      const nextNumber = set.number + 1
+      await db.sets.add({
+        id: crypto.randomUUID(),
+        matchId: match.id,
+        number: nextNumber,
+        pointsToWin: nextNumber === match.bestOf ? 15 : 25,
+        status: 'in_progress',
+      })
+    }
+  })
+}
+
+/**
+ * Removes the most recent contact of the match. If that contact had ended a
+ * rally, the rally (and set/match completion derived from it) is reopened and
+ * any newer empty set is removed.
+ */
+export async function undoLastContact(matchId: ID): Promise<void> {
+  await db.transaction('rw', db.matches, db.sets, db.rallies, db.contacts, async () => {
+    const sets = (await db.sets.where('matchId').equals(matchId).toArray()).sort(
+      (a, b) => b.number - a.number,
+    )
+    for (const set of sets) {
+      const rallies = (await db.rallies.where('setId').equals(set.id).sortBy('seq')).reverse()
+      for (const rally of rallies) {
+        const contacts = await db.contacts.where('rallyId').equals(rally.id).sortBy('seq')
+        if (contacts.length === 0) {
+          // stray empty rally — clean it up and keep looking
+          await db.rallies.delete(rally.id)
+          continue
+        }
+
+        await db.contacts.delete(contacts[contacts.length - 1].id)
+
+        if (rally.winnerTeamId) {
+          await db.rallies.update(rally.id, {
+            winnerTeamId: undefined,
+            homeScoreAfter: undefined,
+            awayScoreAfter: undefined,
+          })
+          // newer sets can only exist empty; remove them and reopen this one
+          for (const s of sets.filter((s) => s.number > set.number)) {
+            await db.rallies.where('setId').equals(s.id).delete()
+            await db.sets.delete(s.id)
+          }
+          await db.sets.update(set.id, { status: 'in_progress' })
+          await db.matches.update(matchId, { status: 'in_progress' })
+        }
+        if (contacts.length === 1) {
+          await db.rallies.delete(rally.id)
+        }
+        return
+      }
+    }
+  })
+}
