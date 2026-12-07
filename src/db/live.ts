@@ -1,5 +1,5 @@
 import { db } from './db'
-import type { Action, GameSet, ID, Match, Outcome, Rally } from './types'
+import type { Action, ContactResult, GameSet, ID, Match, Rally } from './types'
 
 export interface LogContactInput {
   match: Match
@@ -8,12 +8,35 @@ export interface LogContactInput {
   teamId: ID
   playerId?: ID
   action: Action
-  outcome: Outcome
-  rating?: 0 | 1 | 2 | 3
+  result: ContactResult
 }
 
 function neededSetWins(bestOf: 3 | 5): number {
   return Math.ceil(bestOf / 2)
+}
+
+function rallyWinner(input: LogContactInput): ID | undefined {
+  const otherTeamId =
+    input.teamId === input.match.homeTeamId
+      ? input.match.awayTeamId
+      : input.match.homeTeamId
+
+  switch (input.result) {
+    case 'serve_ace':
+    case 'attack_point':
+    case 'block_point':
+      return input.teamId
+    case 'serve_missed':
+    case 'attack_blocked':
+    case 'block_out':
+    case 'error_net_touch':
+    case 'error_violation':
+    case 'error_bad_contact':
+    case 'error_foot_fault':
+      return otherTeamId
+    default:
+      return undefined
+  }
 }
 
 function lastCompleted(rallies: Rally[]): Rally | undefined {
@@ -24,7 +47,7 @@ function lastCompleted(rallies: Rally[]): Rally | undefined {
 }
 
 /**
- * Records one contact. If the contact ends the rally (point/error) it also
+ * Records one contact. If the result ends the rally, it also
  * updates the score, completes the set when won, opens the next set, and
  * completes the match once a team has the needed set wins.
  */
@@ -55,18 +78,11 @@ export async function logContact(input: LogContactInput): Promise<void> {
       teamId: input.teamId,
       playerId: input.playerId,
       action: input.action,
-      outcome: input.outcome,
-      rating: input.rating,
+      result: input.result,
     })
 
-    if (input.outcome === 'continue') return
-
-    const winnerTeamId =
-      input.outcome === 'point'
-        ? input.teamId
-        : input.teamId === match.homeTeamId
-          ? match.awayTeamId
-          : match.homeTeamId
+    const winnerTeamId = rallyWinner(input)
+    if (!winnerTeamId) return
 
     const prev = lastCompleted(rallies.filter((r) => r.id !== rally.id))
     let home = prev?.homeScoreAfter ?? 0

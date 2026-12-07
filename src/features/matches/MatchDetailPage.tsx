@@ -2,27 +2,18 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
 import { endMatchNow } from '../../db/live'
 import LiveTracker from './LiveTracker'
-import type { Action, Contact, GameSet, ID, Player, Rally } from '../../db/types'
-
-const STAT_ACTIONS: { value: Action; label: string }[] = [
-  { value: 'serve', label: 'Serve' },
-  { value: 'receive', label: 'Receive' },
-  { value: 'set', label: 'Set' },
-  { value: 'attack', label: 'Attack' },
-  { value: 'block', label: 'Block' },
-  { value: 'dig', label: 'Dig' },
-  { value: 'freeball', label: 'Free ball' },
-]
+import {
+  ACTION_LABELS,
+  CONTACT_RESULT_LABELS,
+  LEGACY_OUTCOME_LABELS,
+} from '../../db/types'
+import type { Contact, GameSet, ID, Player, Rally } from '../../db/types'
 
 interface PlayerSetStats {
   teamId: ID
   playerId?: ID
-  actions: Record<Action, number>
-  points: number
-  errors: number
-  ratingTotal: number
-  ratedContacts: number
   total: number
+  actionResults: Map<Contact['action'], Map<string, number>>
 }
 
 function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
@@ -35,34 +26,30 @@ function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
       stats = {
         teamId: contact.teamId,
         playerId: contact.playerId,
-        actions: {
-          serve: 0,
-          receive: 0,
-          set: 0,
-          attack: 0,
-          block: 0,
-          dig: 0,
-          freeball: 0,
-        },
-        points: 0,
-        errors: 0,
-        ratingTotal: 0,
-        ratedContacts: 0,
         total: 0,
+        actionResults: new Map(),
       }
       summaries.set(key, stats)
     }
 
-    stats.actions[contact.action]++
     stats.total++
-    if (contact.outcome === 'point') stats.points++
-    if (contact.outcome === 'error') stats.errors++
-    if (contact.rating !== undefined) {
-      stats.ratingTotal += contact.rating
-      stats.ratedContacts++
+    let resultCounts = stats.actionResults.get(contact.action)
+    if (!resultCounts) {
+      resultCounts = new Map()
+      stats.actionResults.set(contact.action, resultCounts)
     }
+    const resultLabel = contact.result
+      ? CONTACT_RESULT_LABELS[contact.result]
+      : contact.outcome
+        ? `${LEGACY_OUTCOME_LABELS[contact.outcome]}${contact.rating !== undefined ? ` (${contact.rating})` : ''}`
+        : 'Recorded'
+    resultCounts.set(resultLabel, (resultCounts.get(resultLabel) ?? 0) + 1)
   }
   return [...summaries.values()]
+}
+
+function actionLabel(action: Contact['action']): string {
+  return action === 'set' ? 'Set (old records)' : ACTION_LABELS[action]
 }
 
 interface Props {
@@ -229,71 +216,43 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
                     {stats.length === 0 ? (
                       <p className="text-sm text-slate-500">No contacts recorded.</p>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full min-w-[760px] text-sm">
-                          <thead>
-                            <tr className="text-left text-xs text-slate-400">
-                              <th className="py-2 pr-3">Player / team</th>
-                              <th className="px-2 py-2 text-right">Contacts</th>
-                              {STAT_ACTIONS.map((action) => (
-                                <th key={action.value} className="px-2 py-2 text-right">
-                                  {action.label}
-                                </th>
-                              ))}
-                              <th className="px-2 py-2 text-right">Points</th>
-                              <th className="px-2 py-2 text-right">Errors</th>
-                              <th className="pl-2 py-2 text-right">Avg quality</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {stats.map((row) => {
-                              const player = row.playerId
-                                ? playerById.get(row.playerId)
-                                : undefined
-                              const teamName =
-                                row.teamId === home.id ? home.name : away.name
-                              return (
-                                <tr
-                                  key={`${row.teamId}:${row.playerId ?? 'unassigned'}`}
-                                  className="border-t border-slate-700"
-                                >
-                                  <td className="py-2 pr-3">
-                                    <div className="font-medium">
-                                      {player
-                                        ? `#${player.number}${player.name ? ` ${player.name}` : ''}`
-                                        : row.playerId
-                                          ? 'Player unavailable'
-                                          : 'Unassigned'}
-                                    </div>
-                                    <div className="text-xs text-slate-400">{teamName}</div>
-                                  </td>
-                                  <td className="px-2 py-2 text-right tabular-nums">
-                                    {row.total}
-                                  </td>
-                                  {STAT_ACTIONS.map((action) => (
-                                    <td
-                                      key={action.value}
-                                      className="px-2 py-2 text-right tabular-nums"
-                                    >
-                                      {row.actions[action.value]}
-                                    </td>
-                                  ))}
-                                  <td className="px-2 py-2 text-right tabular-nums">
-                                    {row.points}
-                                  </td>
-                                  <td className="px-2 py-2 text-right tabular-nums">
-                                    {row.errors}
-                                  </td>
-                                  <td className="pl-2 py-2 text-right tabular-nums">
-                                    {row.ratedContacts
-                                      ? (row.ratingTotal / row.ratedContacts).toFixed(1)
-                                      : '—'}
-                                  </td>
-                                </tr>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                      <div className="divide-y divide-slate-700">
+                        {stats.map((row) => {
+                          const player = row.playerId
+                            ? playerById.get(row.playerId)
+                            : undefined
+                          const teamName = row.teamId === home.id ? home.name : away.name
+                          return (
+                            <div
+                              key={`${row.teamId}:${row.playerId ?? 'unassigned'}`}
+                              className="py-3 first:pt-1 last:pb-1"
+                            >
+                              <div className="flex items-baseline justify-between gap-3">
+                                <div>
+                                  <span className="font-medium">
+                                    {player
+                                      ? `#${player.number}${player.name ? ` ${player.name}` : ''}`
+                                      : row.playerId
+                                        ? 'Player unavailable'
+                                        : 'Unassigned'}
+                                  </span>
+                                  <span className="ml-2 text-xs text-slate-400">{teamName}</span>
+                                </div>
+                                <span className="shrink-0 text-xs text-slate-400">
+                                  {row.total} contacts
+                                </span>
+                              </div>
+                              <ul className="mt-2 space-y-1 text-sm">
+                                {Array.from(row.actionResults, ([action, results]) => (
+                                  <li key={action}>
+                                    <span className="text-slate-400">{actionLabel(action)}:</span>{' '}
+                                    {Array.from(results, ([label, count]) => `${label} ×${count}`).join(' · ')}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
                   </div>

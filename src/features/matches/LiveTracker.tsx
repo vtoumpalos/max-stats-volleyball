@@ -2,20 +2,102 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
 import { logContact, undoLastContact } from '../../db/live'
-import type { Action, Contact, GameSet, ID, Match, Outcome, Player, Team } from '../../db/types'
+import {
+  ACTION_LABELS,
+  CONTACT_RESULT_LABELS,
+  LEGACY_OUTCOME_LABELS,
+} from '../../db/types'
+import type { Action, Contact, ContactActionOption, ContactResult, GameSet, ID, Match, Player, Team } from '../../db/types'
 
-const ACTIONS: { value: Action; label: string }[] = [
-  { value: 'serve', label: 'Serve' },
-  { value: 'receive', label: 'Receive' },
-  { value: 'set', label: 'Set' },
-  { value: 'attack', label: 'Attack' },
-  { value: 'block', label: 'Block' },
-  { value: 'dig', label: 'Dig' },
-  { value: 'freeball', label: 'Free ball' },
+const ACTIONS: (ContactActionOption & { label: string })[] = [
+  {
+    value: 'serve',
+    label: ACTION_LABELS.serve,
+    results: [
+      { value: 'serve_in_play', label: CONTACT_RESULT_LABELS.serve_in_play },
+      { value: 'serve_missed', label: CONTACT_RESULT_LABELS.serve_missed },
+      { value: 'serve_ace', label: CONTACT_RESULT_LABELS.serve_ace },
+    ],
+  },
+  {
+    value: 'receive',
+    label: ACTION_LABELS.receive,
+    results: [
+      { value: 'receive_excellent', label: CONTACT_RESULT_LABELS.receive_excellent },
+      { value: 'receive_good', label: CONTACT_RESULT_LABELS.receive_good },
+      { value: 'receive_moderate', label: CONTACT_RESULT_LABELS.receive_moderate },
+      { value: 'receive_bad', label: CONTACT_RESULT_LABELS.receive_bad },
+    ],
+  },
+  {
+    value: 'attack',
+    label: ACTION_LABELS.attack,
+    results: [
+      { value: 'attack_point', label: CONTACT_RESULT_LABELS.attack_point },
+      { value: 'attack_blocked', label: CONTACT_RESULT_LABELS.attack_blocked },
+      { value: 'attack_block_touch', label: CONTACT_RESULT_LABELS.attack_block_touch },
+      { value: 'attack_easy', label: CONTACT_RESULT_LABELS.attack_easy },
+      { value: 'attack_difficult', label: CONTACT_RESULT_LABELS.attack_difficult },
+    ],
+  },
+  {
+    value: 'block',
+    label: ACTION_LABELS.block,
+    results: [
+      { value: 'block_broken', label: CONTACT_RESULT_LABELS.block_broken },
+      { value: 'block_point', label: CONTACT_RESULT_LABELS.block_point },
+      { value: 'block_out', label: CONTACT_RESULT_LABELS.block_out },
+    ],
+  },
+  {
+    value: 'dig',
+    label: ACTION_LABELS.dig,
+    results: [
+      { value: 'dig_excellent', label: CONTACT_RESULT_LABELS.dig_excellent },
+      { value: 'dig_good', label: CONTACT_RESULT_LABELS.dig_good },
+      { value: 'dig_moderate', label: CONTACT_RESULT_LABELS.dig_moderate },
+      { value: 'dig_bad', label: CONTACT_RESULT_LABELS.dig_bad },
+    ],
+  },
+  {
+    value: 'freeball',
+    label: ACTION_LABELS.freeball,
+    results: [
+      { value: 'freeball_good', label: CONTACT_RESULT_LABELS.freeball_good },
+      { value: 'freeball_bad', label: CONTACT_RESULT_LABELS.freeball_bad },
+    ],
+  },
+  {
+    value: 'error',
+    label: ACTION_LABELS.error,
+    results: [
+      { value: 'error_net_touch', label: CONTACT_RESULT_LABELS.error_net_touch },
+      { value: 'error_violation', label: CONTACT_RESULT_LABELS.error_violation },
+      { value: 'error_bad_contact', label: CONTACT_RESULT_LABELS.error_bad_contact },
+      { value: 'error_foot_fault', label: CONTACT_RESULT_LABELS.error_foot_fault },
+    ],
+  },
 ]
 
-// after these actions the ball is usually on the other side
-const SWITCHING_ACTIONS: Action[] = ['serve', 'attack', 'freeball']
+const RALLY_ENDING_RESULTS: ContactResult[] = [
+  'serve_missed',
+  'serve_ace',
+  'attack_point',
+  'attack_blocked',
+  'block_point',
+  'block_out',
+  'error_net_touch',
+  'error_violation',
+  'error_bad_contact',
+  'error_foot_fault',
+]
+const SWITCHING_RESULTS: ContactResult[] = [
+  'serve_in_play',
+  'attack_easy',
+  'attack_difficult',
+  'freeball_good',
+  'freeball_bad',
+]
 
 interface Props {
   match: Match
@@ -54,7 +136,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
   const [playerId, setPlayerId] = useState<ID | undefined>()
   const [action, setAction] = useState<Action | null>(null)
-  const [rating, setRating] = useState<0 | 1 | 2 | 3 | undefined>()
   const [busy, setBusy] = useState(false)
 
   const servingTeamId =
@@ -71,7 +152,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
       setTeamSide(servingTeamId === match.homeTeamId ? 'home' : 'away')
       setAction('serve')
       setPlayerId(undefined)
-      setRating(undefined)
     }
   }
 
@@ -80,7 +160,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
     setAction('serve')
     setPlayerId(undefined)
-    setRating(undefined)
   }
 
   if (!rallies || !homePlayers || !awayPlayers || !contacts) return null
@@ -89,6 +168,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const awayScore = lastDone?.awayScoreAfter ?? 0
   const players = (teamSide === 'home' ? homePlayers : awayPlayers).filter((p) => p.active)
   const selectedTeam = teamSide === 'home' ? home : away
+  const selectedAction = ACTIONS.find((option) => option.value === action)
   const playerById = new Map<ID, Player>(
     [...homePlayers, ...awayPlayers].map((p) => [p.id, p]),
   )
@@ -97,7 +177,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     [away.id, away],
   ])
 
-  async function commit(outcome: Outcome) {
+  async function commit(result: ContactResult) {
     if (!action || !servingTeamId || busy) return
     setBusy(true)
     try {
@@ -108,13 +188,11 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         teamId: teamSide === 'home' ? match.homeTeamId : match.awayTeamId,
         playerId,
         action,
-        outcome,
-        rating,
+        result,
       })
       setPlayerId(undefined)
-      setRating(undefined)
-      if (outcome === 'continue') {
-        if (SWITCHING_ACTIONS.includes(action)) {
+      if (!RALLY_ENDING_RESULTS.includes(result)) {
+        if (SWITCHING_RESULTS.includes(result)) {
           setTeamSide((s) => (s === 'home' ? 'away' : 'home'))
         }
         setAction(null)
@@ -224,48 +302,25 @@ export default function LiveTracker({ match, set, home, away }: Props) {
             </div>
           </div>
 
-          {/* Rating */}
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-              Quality (optional)
-            </p>
-            <div className="flex gap-1.5">
-              {([0, 1, 2, 3] as const).map((r) => (
-                <PickButton
-                  key={r}
-                  active={rating === r}
-                  onClick={() => setRating(rating === r ? undefined : r)}
-                >
-                  {r}
-                </PickButton>
-              ))}
+          {selectedAction && (
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
+                {selectedAction.label} result
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {selectedAction.results.map((result) => (
+                  <button
+                    key={result.value}
+                    onClick={() => commit(result.value)}
+                    disabled={busy}
+                    className="rounded-lg bg-slate-600 py-3 px-2 font-semibold hover:bg-slate-500 disabled:opacity-40"
+                  >
+                    {result.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-
-          {/* Outcome = commit */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              onClick={() => commit('point')}
-              disabled={!action || busy}
-              className="rounded-lg bg-emerald-600 py-3 font-bold hover:bg-emerald-500 disabled:opacity-40"
-            >
-              Point
-            </button>
-            <button
-              onClick={() => commit('continue')}
-              disabled={!action || busy}
-              className="rounded-lg bg-slate-600 py-3 font-bold hover:bg-slate-500 disabled:opacity-40"
-            >
-              Continue
-            </button>
-            <button
-              onClick={() => commit('error')}
-              disabled={!action || busy}
-              className="rounded-lg bg-red-600 py-3 font-bold hover:bg-red-500 disabled:opacity-40"
-            >
-              Error
-            </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -285,8 +340,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                     <li key={c.id} className="text-sm text-slate-300">
                       <span className="text-slate-500">{c.seq}.</span>{' '}
                       <span className="font-medium">{team?.name}</span>
-                      {player ? ` #${player.number}` : ''} · {c.action}
-                      {c.rating !== undefined ? ` (${c.rating})` : ''}
+                      {player ? ` #${player.number}` : ''} ·{' '}
+                      {c.action === 'set' ? 'Set (old)' : ACTION_LABELS[c.action]}
+                      {c.result
+                        ? ` · ${CONTACT_RESULT_LABELS[c.result]}`
+                        : c.outcome
+                          ? ` · ${LEGACY_OUTCOME_LABELS[c.outcome]}${c.rating !== undefined ? ` (${c.rating})` : ''}`
+                          : ''}
                     </li>
                   )
                 })}
