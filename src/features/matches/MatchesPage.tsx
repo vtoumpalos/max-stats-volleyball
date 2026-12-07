@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
 import { createMatch, deleteMatch } from '../../db/repo'
+import { endMatchNow } from '../../db/live'
 import type { ID, Match, Team } from '../../db/types'
 
 interface Props {
@@ -167,6 +168,12 @@ function MatchRow({
     }
   }
 
+  async function handleEnd() {
+    if (confirm('End this match now? The score and all recorded stats are kept.')) {
+      await endMatchNow(match.id)
+    }
+  }
+
   return (
     <li className="flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2">
       <button onClick={onOpen} className="flex-1 text-left hover:text-sky-400">
@@ -187,6 +194,11 @@ function MatchRow({
       >
         {match.status === 'in_progress' ? 'Live' : 'Final'}
       </span>
+      {match.status === 'in_progress' && (
+        <button onClick={handleEnd} className="text-sm text-amber-400 hover:text-amber-300">
+          End
+        </button>
+      )}
       <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
         Delete
       </button>

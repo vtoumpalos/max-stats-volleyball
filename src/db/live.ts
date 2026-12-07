@@ -156,3 +156,24 @@ export async function undoLastContact(matchId: ID): Promise<void> {
     }
   })
 }
+
+/**
+ * Ends the match immediately regardless of score. All recorded stats are
+ * kept: sets with recorded rallies are marked completed with their current
+ * score, and only a completely empty in-progress set is removed.
+ */
+export async function endMatchNow(matchId: ID): Promise<void> {
+  await db.transaction('rw', db.matches, db.sets, db.rallies, async () => {
+    const sets = await db.sets.where('matchId').equals(matchId).toArray()
+    for (const s of sets) {
+      if (s.status !== 'in_progress') continue
+      const rallyCount = await db.rallies.where('setId').equals(s.id).count()
+      if (rallyCount === 0) {
+        await db.sets.delete(s.id)
+      } else {
+        await db.sets.update(s.id, { status: 'completed' })
+      }
+    }
+    await db.matches.update(matchId, { status: 'completed' })
+  })
+}
