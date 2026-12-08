@@ -27,7 +27,6 @@ import type {
 } from '../../db/types'
 
 const SKILLS: SkillCode[] = ['S', 'R', 'E', 'A', 'B', 'D', 'F']
-const ERROR_SKILLS: SkillCode[] = ['S', 'R', 'A', 'B', 'D', 'E', 'F']
 const EVALUATIONS: Record<Exclude<SkillCode, 'E'>, EvaluationCode[]> = {
   S: ['/', '-', '+', '#', '!'],
   R: ['/', '-', '+', '#', '!'],
@@ -52,6 +51,13 @@ const ERROR_TYPES: ErrorType[] = [
   'bad_contact',
   'foot_fault',
 ]
+const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
+  serve_fault: 'SF',
+  net_touch: 'NT',
+  violation: 'V',
+  bad_contact: 'BC',
+  foot_fault: 'FF',
+}
 interface CourtPoint {
   across: number
   depth: number
@@ -169,9 +175,8 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [pendingServer, setPendingServer] = useState<{ setId: ID; teamId: ID } | null>(null)
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
   const [playerId, setPlayerId] = useState<ID | undefined>()
-  const [selectedSkill, setSelectedSkill] = useState<SkillCode | 'error' | null>(null)
+  const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
   const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
-  const [errorType, setErrorType] = useState<ErrorType | null>(null)
   const [busy, setBusy] = useState(false)
 
   const servingTeamId =
@@ -188,7 +193,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
       setTeamSide(servingTeamId === match.homeTeamId ? 'home' : 'away')
       setSelectedSkill('S')
       setErrorSkillCode(null)
-      setErrorType(null)
       setPlayerId(undefined)
     }
   }
@@ -197,6 +201,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setPendingServer({ setId: set.id, teamId })
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
     setSelectedSkill('S')
+    setErrorSkillCode(null)
     setPlayerId(undefined)
   }
 
@@ -243,11 +248,23 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         }
         setSelectedSkill(null)
         setErrorSkillCode(null)
-        setErrorType(null)
       }
     } finally {
       setBusy(false)
     }
+  }
+
+  function chooseEvaluation(skillCode: SkillCode, evaluationCode: EvaluationCode) {
+    if (evaluationCode === '/') {
+      setErrorSkillCode(skillCode)
+      return
+    }
+    void commit(skillCode, evaluationCode)
+  }
+
+  function chooseErrorType(type: ErrorType) {
+    if (!errorSkillCode) return
+    void commit(errorSkillCode, '/', type)
   }
 
   const hasAnything = rallies.length > 0 || contacts.length > 0
@@ -303,7 +320,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
-                  setErrorType(null)
                 }}
                 className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${
                   teamSide === side
@@ -328,7 +344,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
-                  setErrorType(null)
                 }}
               >
                 Team
@@ -341,7 +356,6 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                     setPlayerId(p.id)
                     setSelectedSkill(null)
                     setErrorSkillCode(null)
-                    setErrorType(null)
                   }}
                 >
                   #{p.number}
@@ -354,13 +368,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           {playerId ? (
             <section aria-label="Player action menu" className="rounded-lg bg-slate-900/60 py-3">
               <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
-                {selectedSkill && selectedSkill !== 'error'
-                  ? 'Choose quality'
-                  : selectedSkill === 'error'
-                    ? 'Record an error'
-                    : 'Choose action'}
+                {selectedSkill
+                  ? errorSkillCode
+                    ? 'Choose error type'
+                    : 'Choose quality'
+                  : 'Choose action'}
               </p>
-              {selectedSkill && selectedSkill !== 'error' ? (
+              {selectedSkill ? (
                 <RadialMenu
                   layout="circle"
                   center={
@@ -372,80 +386,35 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                         {playerById.get(playerId)?.name || 'Player'}
                       </span>
                       <span className="mt-1 block text-[10px] text-sky-300">
-                        {selectedSkill} · {SKILL_LABELS[selectedSkill]}
+                        {errorSkillCode
+                          ? `${selectedSkill} · Choose error`
+                          : `${selectedSkill} · ${SKILL_LABELS[selectedSkill]}`}
                       </span>
                     </span>
                   }
-                  onBack={() => setSelectedSkill(null)}
+                  onBack={() => {
+                    if (errorSkillCode) setErrorSkillCode(null)
+                    else setSelectedSkill(null)
+                  }}
+                  backLabel={errorSkillCode ? 'Back to quality' : 'Back to skills'}
                   disabled={busy}
-                  items={(selectedSkill === 'E'
-                    ? SET_EVALUATIONS
-                    : EVALUATIONS[selectedSkill]
-                  ).map((evaluationCode) => ({
-                    label: evaluationCode,
-                    detail: QUALITY_LABELS[evaluationCode],
-                    onClick: () => commit(selectedSkill, evaluationCode),
-                  }))}
+                  items={
+                    errorSkillCode
+                      ? errorTypes.map((type) => ({
+                          label: ERROR_TYPE_SHORT_LABELS[type],
+                          detail: ERROR_TYPE_LABELS[type],
+                          onClick: () => chooseErrorType(type),
+                        }))
+                      : (selectedSkill === 'E'
+                          ? SET_EVALUATIONS
+                          : EVALUATIONS[selectedSkill]
+                        ).map((evaluationCode) => ({
+                          label: evaluationCode,
+                          detail: QUALITY_LABELS[evaluationCode],
+                          onClick: () => chooseEvaluation(selectedSkill, evaluationCode),
+                        }))
+                  }
                 />
-              ) : selectedSkill === 'error' ? (
-                <div className="space-y-3 px-3 pt-3">
-                  <div>
-                    <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                      Skill with the fault
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ERROR_SKILLS.map((code) => (
-                        <PickButton
-                          key={code}
-                          active={errorSkillCode === code}
-                          onClick={() => {
-                            setErrorSkillCode(code)
-                            setErrorType(null)
-                          }}
-                        >
-                          {code} — {SKILL_LABELS[code]}
-                        </PickButton>
-                      ))}
-                    </div>
-                  </div>
-                  {errorSkillCode && (
-                    <div>
-                      <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                        Error type
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {errorTypes.map((type) => (
-                          <PickButton
-                            key={type}
-                            active={errorType === type}
-                            onClick={() => setErrorType(type)}
-                          >
-                            {ERROR_TYPE_LABELS[type]}
-                          </PickButton>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {errorSkillCode && errorType && (
-                    <button
-                      onClick={() => commit(errorSkillCode, '=', errorType)}
-                      disabled={busy}
-                      className="w-full rounded-lg bg-red-700 py-3 font-bold hover:bg-red-600 disabled:opacity-40"
-                    >
-                      Record {errorSkillCode}= — {ERROR_TYPE_LABELS[errorType]}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      setSelectedSkill(null)
-                      setErrorSkillCode(null)
-                      setErrorType(null)
-                    }}
-                    className="text-sm text-slate-400 hover:text-slate-200"
-                  >
-                    ← Back to actions
-                  </button>
-                </div>
               ) : (
                 <RadialMenu
                   layout="circle"
@@ -466,24 +435,20 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                       onClick: () => {
                         setSelectedSkill(code)
                         setErrorSkillCode(null)
-                        setErrorType(null)
                       },
                     })),
-                    {
-                      label: 'Error',
-                      detail: 'Fault',
-                      onClick: () => {
-                        setSelectedSkill('error')
-                        setErrorSkillCode(null)
-                        setErrorType(null)
-                      },
-                    },
                   ]}
                 />
               )}
             </section>
           ) : (
           <>
+          <div className="rounded-lg border border-sky-900 bg-sky-950/30 p-3">
+            <p className="text-sm font-semibold text-sky-200">Team reference only</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Browse potential outcomes. This view does not record contacts or change the score.
+            </p>
+          </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
               Skill code
@@ -496,40 +461,27 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   onClick={() => {
                     setSelectedSkill(code)
                     setErrorSkillCode(null)
-                    setErrorType(null)
                   }}
                 >
                   {code} — {SKILL_LABELS[code]}
                 </PickButton>
               ))}
-              <PickButton
-                active={selectedSkill === 'error'}
-                onClick={() => {
-                  setSelectedSkill('error')
-                  setErrorSkillCode(null)
-                  setErrorType(null)
-                }}
-              >
-                Error
-              </PickButton>
             </div>
           </div>
 
-          {selectedSkill && selectedSkill !== 'error' && selectedSkill !== 'E' && (
+          {selectedSkill && selectedSkill !== 'E' && (
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                {selectedSkill} evaluation — {SKILL_LABELS[selectedSkill]}
+                Potential {selectedSkill} outcomes — {SKILL_LABELS[selectedSkill]}
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2" aria-label="Potential outcomes">
                 {EVALUATIONS[selectedSkill].map((evaluationCode) => (
-                  <button
+                  <div
                     key={evaluationCode}
-                    onClick={() => commit(selectedSkill, evaluationCode)}
-                    disabled={busy}
-                    className="rounded-lg bg-slate-600 py-3 px-2 font-semibold hover:bg-slate-500 disabled:opacity-40"
+                    className="rounded-lg bg-slate-700 px-2 py-3 text-center font-semibold text-slate-200"
                   >
                     {selectedSkill}{evaluationCode} — {QUALITY_LABELS[evaluationCode]}
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -538,71 +490,18 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           {selectedSkill === 'E' && (
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                Set evaluation
+                Potential set outcomes
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {SET_EVALUATIONS.map((evaluationCode) => (
-                  <button
+                  <div
                     key={evaluationCode}
-                    onClick={() => commit('E', evaluationCode)}
-                    disabled={busy}
-                    className="rounded-lg bg-slate-600 py-3 px-2 font-semibold hover:bg-slate-500 disabled:opacity-40"
+                    className="rounded-lg bg-slate-700 px-2 py-3 text-center font-semibold text-slate-200"
                   >
                     E{evaluationCode} — {QUALITY_LABELS[evaluationCode]}
-                  </button>
+                  </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {selectedSkill === 'error' && (
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                  Skill with the fault
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {ERROR_SKILLS.map((code) => (
-                    <PickButton
-                      key={code}
-                      active={errorSkillCode === code}
-                      onClick={() => {
-                        setErrorSkillCode(code)
-                        setErrorType(null)
-                      }}
-                    >
-                      {code} — {SKILL_LABELS[code]}
-                    </PickButton>
-                  ))}
-                </div>
-              </div>
-              {errorSkillCode && (
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1.5">
-                    Error type
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {errorTypes.map((type) => (
-                      <PickButton
-                        key={type}
-                        active={errorType === type}
-                        onClick={() => setErrorType(type)}
-                      >
-                        {ERROR_TYPE_LABELS[type]}
-                      </PickButton>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {errorSkillCode && errorType && (
-                <button
-                  onClick={() => commit(errorSkillCode, '=', errorType)}
-                  disabled={busy}
-                  className="w-full rounded-lg bg-red-700 py-3 font-bold hover:bg-red-600 disabled:opacity-40"
-                >
-                  Record {errorSkillCode}= — {ERROR_TYPE_LABELS[errorType]}
-                </button>
-              )}
             </div>
           )}
           </>
@@ -1009,12 +908,14 @@ function RadialMenu({
   center,
   layout,
   onBack,
+  backLabel = 'Back to skills',
   disabled,
 }: {
   items: { label: string; detail: string; onClick: () => void }[]
   center: React.ReactNode
   layout: 'circle' | 'arc'
   onBack?: () => void
+  backLabel?: string
   disabled?: boolean
 }) {
   return (
@@ -1064,7 +965,7 @@ function RadialMenu({
           onClick={onBack}
           className="absolute right-2 top-1 text-xs text-slate-400 hover:text-slate-200"
         >
-          ← Back to skills
+          ← {backLabel}
         </button>
       )}
     </div>

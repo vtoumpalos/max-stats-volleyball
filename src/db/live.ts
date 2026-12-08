@@ -37,12 +37,11 @@ export function doesContactEndRally(
 ): boolean {
   return (
     evaluationCode === '=' ||
+    evaluationCode === '/' ||
     (skillCode === 'S' && evaluationCode === '#') ||
-    (skillCode === 'A' && (evaluationCode === '/' || evaluationCode === '#')) ||
+    (skillCode === 'A' && evaluationCode === '#') ||
     (skillCode === 'B' &&
-      (evaluationCode === '/' ||
-        evaluationCode === '#' ||
-        evaluationCode === '-'))
+      (evaluationCode === '#' || evaluationCode === '-'))
   )
 }
 
@@ -59,7 +58,7 @@ function rallyWinner(input: LogContactInput): ID | undefined {
   if (!doesContactEndRally(input.skillCode, input.evaluationCode)) {
     return undefined
   }
-  if (input.evaluationCode === '=' || (input.skillCode === 'B' && input.evaluationCode === '/')) {
+  if (input.evaluationCode === '=' || input.evaluationCode === '/') {
     return otherTeamId
   }
 
@@ -68,7 +67,6 @@ function rallyWinner(input: LogContactInput): ID | undefined {
     case 'A#':
     case 'B#':
       return input.teamId
-    case 'A/':
     case 'B-':
       return otherTeamId
     default:
