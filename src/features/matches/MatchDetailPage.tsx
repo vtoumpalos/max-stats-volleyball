@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
-import { endMatchNow } from '../../db/live'
+import { endMatchNow, endSetNow } from '../../db/live'
 import LiveTracker from './LiveTracker'
 import {
   EVALUATION_LABELS,
@@ -61,6 +62,7 @@ function finalScore(set: GameSet, rallies: Rally[]): { home: number; away: numbe
 }
 
 export default function MatchDetailPage({ matchId, onBack }: Props) {
+  const [endSetError, setEndSetError] = useState<string | null>(null)
   const match = useLiveQuery(() => db.matches.get(matchId), [matchId])
   const home = useLiveQuery(
     () => (match ? db.teams.get(match.homeTeamId) : undefined),
@@ -91,7 +93,18 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
 
   if (!match || !sets || !rallies || !contacts || !players || !home || !away) return null
 
+  const activeMatch = match
+  const matchRallies = rallies
   const currentSet = sets.find((s) => s.status === 'in_progress')
+  const currentSetRallies = currentSet
+    ? rallies.filter((rally) => rally.setId === currentSet.id).sort((a, b) => a.seq - b.seq)
+    : []
+  const lastCurrentRally = currentSetRallies[currentSetRallies.length - 1]
+  const hasOpenRally = Boolean(
+    lastCurrentRally &&
+      !lastCurrentRally.winnerTeamId &&
+      contacts.some((contact) => contact.rallyId === lastCurrentRally.id),
+  )
   const playerById = new Map(players.map((player) => [player.id, player]))
 
   let homeSetWins = 0
@@ -107,6 +120,30 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
   async function handleEndMatch() {
     if (confirm('End this match now? The score and all recorded stats are kept.')) {
       await endMatchNow(matchId)
+    }
+  }
+
+  async function handleEndSet() {
+    if (!currentSet || hasOpenRally) return
+    const score = finalScore(currentSet, matchRallies) ?? { home: 0, away: 0 }
+    const nextSetNumber = currentSet.number + 1
+    const nextAction =
+      nextSetNumber <= activeMatch.bestOf
+        ? `start set ${nextSetNumber}`
+        : 'finish the match'
+    if (
+      !confirm(
+        `End set ${currentSet.number} at ${score.home}–${score.away} and ${nextAction}?`,
+      )
+    ) {
+      return
+    }
+
+    setEndSetError(null)
+    try {
+      await endSetNow(matchId, currentSet.id)
+    } catch (error) {
+      setEndSetError(error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -128,14 +165,38 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
           {match.status === 'in_progress' ? 'In progress' : 'Completed'}
         </p>
         {match.status === 'in_progress' && (
-          <button
-            onClick={handleEndMatch}
-            className="shrink-0 rounded-lg border border-red-700 px-3 py-1.5 text-sm font-medium text-red-400 hover:bg-red-950"
-          >
-            End match
-          </button>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {currentSet && (
+              <button
+                onClick={handleEndSet}
+                disabled={hasOpenRally}
+                title={
+                  hasOpenRally ? 'Finish or undo the current rally before ending the set.' : ''
+                }
+                className="rounded-lg border border-amber-700 px-3 py-1.5 text-sm font-medium text-amber-300 hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                End set
+              </button>
+            )}
+            <button
+              onClick={handleEndMatch}
+              className="rounded-lg border border-red-700 px-3 py-1.5 text-sm font-medium text-red-400 hover:bg-red-950"
+            >
+              End match
+            </button>
+          </div>
         )}
       </div>
+      {endSetError && (
+        <p role="alert" className="mb-4 text-sm text-red-400">
+          Could not end set: {endSetError}
+        </p>
+      )}
+      {hasOpenRally && match.status === 'in_progress' && (
+        <p className="mb-4 text-sm text-slate-400">
+          Finish or undo the current rally before ending the set.
+        </p>
+      )}
 
       {match.status === 'completed' && (
         <div className="mb-6 rounded-lg bg-emerald-900/40 border border-emerald-700 px-4 py-3 font-semibold text-emerald-300">

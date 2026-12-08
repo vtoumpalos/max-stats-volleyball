@@ -21,6 +21,7 @@ import type {
   ID,
   Match,
   Player,
+  Rally,
   SkillCode,
   Team,
 } from '../../db/types'
@@ -50,6 +51,86 @@ const ERROR_TYPES: ErrorType[] = [
   'violation',
   'bad_contact',
   'foot_fault',
+]
+interface CourtPoint {
+  across: number
+  depth: number
+}
+
+interface ReceiveFormation {
+  setter: CourtPoint
+  target: CourtPoint
+  opposite: CourtPoint
+  middle: CourtPoint
+  outsideOne: CourtPoint
+  libero: CourtPoint
+  outsideTwo: CourtPoint
+}
+
+const ROTATION_SPOTS: CourtPoint[] = [
+  { across: 0.92, depth: 0.84 },
+  { across: 0.92, depth: 0.15 },
+  { across: 0.5, depth: 0.15 },
+  { across: 0.08, depth: 0.15 },
+  { across: 0.08, depth: 0.84 },
+  { across: 0.5, depth: 0.84 },
+]
+
+const RECEIVE_FORMATIONS: ReceiveFormation[] = [
+  {
+    setter: { across: 0.92, depth: 0.8 },
+    target: { across: 0.66, depth: 0.07 },
+    opposite: { across: 0.1, depth: 0.13 },
+    middle: { across: 0.42, depth: 0.23 },
+    outsideOne: { across: 0.73, depth: 0.6 },
+    libero: { across: 0.46, depth: 0.64 },
+    outsideTwo: { across: 0.18, depth: 0.62 },
+  },
+  {
+    setter: { across: 0.64, depth: 0.31 },
+    target: { across: 0.65, depth: 0.07 },
+    opposite: { across: 0.55, depth: 0.11 },
+    middle: { across: 0.88, depth: 0.11 },
+    outsideOne: { across: 0.8, depth: 0.63 },
+    libero: { across: 0.45, depth: 0.63 },
+    outsideTwo: { across: 0.2, depth: 0.56 },
+  },
+  {
+    setter: { across: 0.13, depth: 0.25 },
+    target: { across: 0.66, depth: 0.08 },
+    opposite: { across: 0.9, depth: 0.26 },
+    middle: { across: 0.09, depth: 0.09 },
+    outsideOne: { across: 0.51, depth: 0.66 },
+    libero: { across: 0.8, depth: 0.64 },
+    outsideTwo: { across: 0.27, depth: 0.57 },
+  },
+  {
+    setter: { across: 0.11, depth: 0.13 },
+    target: { across: 0.65, depth: 0.12 },
+    opposite: { across: 0.92, depth: 0.81 },
+    middle: { across: 0.45, depth: 0.25 },
+    outsideOne: { across: 0.2, depth: 0.61 },
+    libero: { across: 0.5, depth: 0.67 },
+    outsideTwo: { across: 0.79, depth: 0.61 },
+  },
+  {
+    setter: { across: 0.55, depth: 0.13 },
+    target: { across: 0.67, depth: 0.13 },
+    opposite: { across: 0.62, depth: 0.87 },
+    middle: { across: 0.88, depth: 0.16 },
+    outsideOne: { across: 0.18, depth: 0.59 },
+    libero: { across: 0.42, depth: 0.64 },
+    outsideTwo: { across: 0.79, depth: 0.63 },
+  },
+  {
+    setter: { across: 0.89, depth: 0.14 },
+    target: { across: 0.66, depth: 0.13 },
+    opposite: { across: 0.11, depth: 0.33 },
+    middle: { across: 0.09, depth: 0.13 },
+    outsideOne: { across: 0.24, depth: 0.6 },
+    libero: { across: 0.81, depth: 0.64 },
+    outsideTwo: { across: 0.5, depth: 0.7 },
+  },
 ]
 
 interface Props {
@@ -528,7 +609,14 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           )}
         </div>
       )}
-        <CourtPanel />
+        <CourtPanel
+          home={home}
+          away={away}
+          homePlayers={homePlayers}
+          awayPlayers={awayPlayers}
+          rallies={rallies}
+          servingTeamId={servingTeamId}
+        />
       </div>
 
       {/* Current rally log + undo */}
@@ -570,44 +658,317 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   )
 }
 
-function CourtPanel() {
+function CourtPanel({
+  home,
+  away,
+  homePlayers,
+  awayPlayers,
+  rallies,
+  servingTeamId,
+}: {
+  home: Team
+  away: Team
+  homePlayers: Player[]
+  awayPlayers: Player[]
+  rallies: Rally[]
+  servingTeamId?: ID
+}) {
+  const homeRotations = rotationsForTeam(rallies, home.id)
+  const awayRotations = rotationsForTeam(rallies, away.id)
+  const homeLineup = rotateLineup(startingLineup(homePlayers), homeRotations)
+  const awayLineup = rotateLineup(startingLineup(awayPlayers), awayRotations)
+  const homeReceives = servingTeamId === away.id
+  const awayReceives = servingTeamId === home.id
+  const homeView = teamCourtView(
+    home,
+    homeLineup,
+    homePlayers,
+    'home',
+    homeRotations % 6,
+    homeReceives,
+  )
+  const awayView = teamCourtView(
+    away,
+    awayLineup,
+    awayPlayers,
+    'away',
+    awayRotations % 6,
+    awayReceives,
+  )
+  const markers = [...homeView.markers, ...awayView.markers]
+  const setterPaths = [homeView.setterPath, awayView.setterPath].filter(
+    (path): path is SetterPath => Boolean(path),
+  )
+
   return (
     <section
-      aria-label="Volleyball court image placeholder"
+      aria-label="Volleyball tactic board"
       className="rounded-lg border border-slate-700 bg-slate-800 p-4"
     >
       <h3 className="mb-1 text-center text-sm font-semibold text-slate-200">Court view</h3>
       <p className="mb-3 text-center text-xs text-slate-400">
-        Ball-path editing can be added here
+        {home.name} R{(homeRotations % 6) + 1} · {away.name} R{(awayRotations % 6) + 1}
+        {' · '}
+        {servingTeamId
+          ? 'Receiving side uses its serve-receive formation'
+          : 'Choose the first server to show serve-receive formation'}
       </p>
-      <svg
-        viewBox="0 0 600 360"
-        role="img"
-        aria-label="Empty horizontal top-down volleyball court"
-        className="mx-auto max-h-[480px] w-full"
-      >
-        <rect x="12" y="22" width="576" height="316" rx="12" fill="#0f172a" />
-        <rect x="28" y="46" width="544" height="268" fill="#14532d" />
-        <rect x="28" y="46" width="272" height="268" fill="#166534" />
-        <rect x="300" y="46" width="272" height="268" fill="#15803d" />
-        <g fill="none" stroke="#e2e8f0" strokeWidth="3">
-          <rect x="28" y="46" width="544" height="268" />
-          <line x1="210" y1="46" x2="210" y2="314" />
-          <line x1="300" y1="46" x2="300" y2="314" />
-          <line x1="390" y1="46" x2="390" y2="314" />
-        </g>
-        <line
-          x1="300"
-          y1="46"
-          x2="300"
-          y2="314"
-          stroke="#94a3b8"
-          strokeDasharray="8 6"
-          strokeWidth="7"
+      <div className="relative mx-auto w-full overflow-hidden">
+        <img
+          src="/vs_board.webp"
+          alt="Horizontal volleyball tactic board"
+          className="block h-auto w-full"
         />
-      </svg>
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          <defs>
+            {setterPaths.map(({ side }) => (
+              <marker
+                key={side}
+                id={`setter-arrow-${side}`}
+                markerWidth="4"
+                markerHeight="4"
+                refX="3.5"
+                refY="2"
+                orient="auto"
+              >
+                <path d="M0,0 L4,2 L0,4 z" fill="#0f172a" />
+              </marker>
+            ))}
+          </defs>
+          {setterPaths.map(({ side, from, to }) => (
+            <line
+              key={side}
+              x1={from.left}
+              y1={from.top}
+              x2={to.left}
+              y2={to.top}
+              stroke="#0f172a"
+              strokeDasharray="1.2 1"
+              strokeWidth="0.5"
+              markerEnd={`url(#setter-arrow-${side})`}
+            />
+          ))}
+        </svg>
+        {markers.map(({ player, teamName, side, label, role, position, isPasser }) => (
+          <span
+            key={`${side}-${label}`}
+            role="img"
+            aria-label={
+              player
+                ? `${teamName}, ${role}, player #${player.number}`
+                : `${teamName}, ${role} not assigned`
+            }
+            title={`${teamName} · ${role}${player ? ` · #${player.number}` : ''}`}
+            style={{ left: `${position.left}%`, top: `${position.top}%` }}
+            className={`absolute flex size-[clamp(2rem,4vw,3rem)] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-0.5 rounded-full border-2 text-sm font-bold leading-none text-white shadow-md ${
+              player
+                ? `${side === 'home' ? 'bg-sky-600' : 'bg-rose-600'} ${
+                    isPasser ? 'border-orange-400 ring-2 ring-orange-400' : 'border-white'
+                  }`
+                : 'border-white bg-slate-700'
+            }`}
+          >
+            {player ? (
+              <>
+                <span>{player.number}</span>
+                <span className="text-[9px] font-medium">{label}</span>
+              </>
+            ) : (
+              label
+            )}
+          </span>
+        ))}
+      </div>
+      <div className="mt-3 flex justify-center gap-4 text-xs text-slate-300">
+        <span className="flex items-center gap-1.5">
+          <span className="size-3 rounded-full bg-sky-600" />
+          {home.name}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="size-3 rounded-full bg-rose-600" />
+          {away.name}
+        </span>
+      </div>
     </section>
   )
+}
+
+interface CourtMarker {
+  player?: Player
+  teamName: string
+  side: 'home' | 'away'
+  label: string
+  role: string
+  position: { left: number; top: number }
+  isPasser: boolean
+}
+
+interface SetterPath {
+  side: 'home' | 'away'
+  from: { left: number; top: number }
+  to: { left: number; top: number }
+}
+
+function teamCourtView(
+  team: Team,
+  lineup: (Player | undefined)[],
+  roster: Player[],
+  side: 'home' | 'away',
+  rotationIndex: number,
+  receives: boolean,
+): { markers: CourtMarker[]; setterPath?: SetterPath } {
+  const active = roster
+    .filter((player) => player.active)
+    .sort((a, b) => a.number - b.number)
+  const libero = active.find((player) => player.position === 'L')
+
+  if (!receives) {
+    return {
+      markers: lineup.map((player, index) => {
+        const rotationPosition = index + 1
+        const isBackRowMiddle =
+          player?.position === 'MB' && [1, 5, 6].includes(rotationPosition)
+        const onCourtPlayer = isBackRowMiddle && libero ? libero : player
+        return {
+          player: onCourtPlayer,
+          teamName: team.name,
+          side,
+          label: `P${rotationPosition}`,
+          role: isBackRowMiddle && libero ? 'Libero' : player?.position ?? `Position ${rotationPosition}`,
+          position: courtPointOnBoard(side, ROTATION_SPOTS[index]),
+          isPasser: false,
+        }
+      }),
+    }
+  }
+
+  const formation = RECEIVE_FORMATIONS[rotationIndex]
+  const frontMiddle = lineup.find(
+    (player, index) => player?.position === 'MB' && [1, 2, 3].includes(index + 1),
+  )
+  const backMiddle = lineup.find(
+    (player, index) => player?.position === 'MB' && [1, 5, 6].includes(index + 1),
+  )
+  const middleBlockers = active.filter((player) => player.position === 'MB')
+  const frontMiddleLabel = frontMiddle === middleBlockers[1] ? 'MB2' : 'MB1'
+  const backMiddleLabel = backMiddle === middleBlockers[1] ? 'MB2' : 'MB1'
+  const setter = lineup.find((player) => player?.position === 'S')
+  const markers: CourtMarker[] = [
+    {
+      player: setter,
+      teamName: team.name,
+      side,
+      label: 'S',
+      role: 'Setter',
+      position: courtPointOnBoard(side, formation.setter),
+      isPasser: false,
+    },
+    {
+      player: lineup.find((player) => player?.position === 'OPP'),
+      teamName: team.name,
+      side,
+      label: 'OPP',
+      role: 'Opposite',
+      position: courtPointOnBoard(side, formation.opposite),
+      isPasser: false,
+    },
+    {
+      player: frontMiddle,
+      teamName: team.name,
+      side,
+      label: frontMiddleLabel,
+      role: 'Front-row middle',
+      position: courtPointOnBoard(side, formation.middle),
+      isPasser: false,
+    },
+    {
+      player: lineup.find((player) => player?.position === 'OHF'),
+      teamName: team.name,
+      side,
+      label: 'OH1',
+      role: 'Outside hitter 1',
+      position: courtPointOnBoard(side, formation.outsideOne),
+      isPasser: true,
+    },
+    {
+      player: libero ?? backMiddle,
+      teamName: team.name,
+      side,
+      label: libero ? 'L' : backMiddleLabel,
+      role: libero ? 'Libero' : 'Back-row middle',
+      position: courtPointOnBoard(side, formation.libero),
+      isPasser: true,
+    },
+    {
+      player: lineup.find((player) => player?.position === 'OHC'),
+      teamName: team.name,
+      side,
+      label: 'OH2',
+      role: 'Outside hitter 2',
+      position: courtPointOnBoard(side, formation.outsideTwo),
+      isPasser: true,
+    },
+  ]
+
+  return {
+    markers,
+    setterPath: setter
+      ? {
+          side,
+          from: courtPointOnBoard(side, formation.setter),
+          to: courtPointOnBoard(side, formation.target),
+        }
+      : undefined,
+  }
+}
+
+function courtPointOnBoard(
+  side: 'home' | 'away',
+  point: CourtPoint,
+): { left: number; top: number } {
+  const court = { left: 13.1, right: 93.8, top: 23.2, bottom: 76.7, net: 53.4 }
+  const left =
+    side === 'home'
+      ? court.net - point.depth * (court.net - court.left)
+      : court.net + point.depth * (court.right - court.net)
+  const top =
+    side === 'home'
+      ? court.top + point.across * (court.bottom - court.top)
+      : court.bottom - point.across * (court.bottom - court.top)
+  return { left, top }
+}
+
+function startingLineup(players: Player[]): (Player | undefined)[] {
+  const active = players
+    .filter((player) => player.active)
+    .sort((a, b) => a.number - b.number)
+  const middleBlockers = active.filter((player) => player.position === 'MB')
+  return [
+    active.find((player) => player.position === 'S'),
+    active.find((player) => player.position === 'OHF'),
+    middleBlockers[0],
+    active.find((player) => player.position === 'OPP'),
+    active.find((player) => player.position === 'OHC'),
+    middleBlockers[1],
+  ]
+}
+
+function rotationsForTeam(rallies: Rally[], teamId: ID): number {
+  return rallies.filter(
+    (rally) =>
+      rally.winnerTeamId === teamId &&
+      rally.winnerTeamId !== rally.servingTeamId,
+  ).length
+}
+
+function rotateLineup(lineup: (Player | undefined)[], rotations: number): (Player | undefined)[] {
+  const offset = rotations % lineup.length
+  return [...lineup.slice(offset), ...lineup.slice(0, offset)]
 }
 
 function ScoreSide({ name, serving, right }: { name: string; serving: boolean; right?: boolean }) {

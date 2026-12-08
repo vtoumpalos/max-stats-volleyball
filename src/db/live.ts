@@ -211,6 +211,73 @@ export async function undoLastContact(matchId: ID): Promise<void> {
   })
 }
 
+export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
+  await db.transaction(
+    'rw',
+    db.matches,
+    db.sets,
+    db.rallies,
+    db.contacts,
+    async () => {
+      const match = await db.matches.get(matchId)
+      const set = await db.sets.get(setId)
+      if (!match || match.status !== 'in_progress') {
+        throw new Error('This match is not in progress.')
+      }
+      if (!set || set.matchId !== matchId || set.status !== 'in_progress') {
+        throw new Error('This set is not in progress.')
+      }
+
+      const rallies = await db.rallies.where('setId').equals(setId).sortBy('seq')
+      const openRally = rallies[rallies.length - 1]
+      if (openRally && !openRally.winnerTeamId) {
+        const contactCount = await db.contacts.where('rallyId').equals(openRally.id).count()
+        if (contactCount > 0) {
+          throw new Error('Finish or undo the current rally before ending the set.')
+        }
+        await db.rallies.delete(openRally.id)
+      }
+
+      await db.sets.update(setId, { status: 'completed' })
+      const allSets = await db.sets.where('matchId').equals(matchId).sortBy('number')
+      let homeWins = 0
+      let awayWins = 0
+      for (const completedSet of allSets) {
+        if (completedSet.status !== 'completed') continue
+        const setRallies = await db.rallies
+          .where('setId')
+          .equals(completedSet.id)
+          .sortBy('seq')
+        const final = lastCompleted(setRallies)
+        if (!final || final.homeScoreAfter === final.awayScoreAfter) continue
+        if ((final.homeScoreAfter ?? 0) > (final.awayScoreAfter ?? 0)) homeWins++
+        else awayWins++
+      }
+
+      const nextNumber = set.number + 1
+      const shouldCompleteMatch =
+        homeWins >= neededSetWins(match.bestOf) ||
+        awayWins >= neededSetWins(match.bestOf) ||
+        nextNumber > match.bestOf
+      if (shouldCompleteMatch) {
+        await db.matches.update(matchId, { status: 'completed' })
+        return
+      }
+
+      if (allSets.some((existingSet) => existingSet.number === nextNumber)) {
+        throw new Error(`Set ${nextNumber} already exists.`)
+      }
+      await db.sets.add({
+        id: crypto.randomUUID(),
+        matchId,
+        number: nextNumber,
+        pointsToWin: nextNumber === match.bestOf ? 15 : 25,
+        status: 'in_progress',
+      })
+    },
+  )
+}
+
 /**
  * Ends the match immediately regardless of score. All recorded stats are
  * kept: sets with recorded rallies are marked completed with their current
