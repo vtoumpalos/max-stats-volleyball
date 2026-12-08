@@ -189,26 +189,29 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         </p>
       </div>
 
-      {!servingTeamId ? (
-        <div className="rounded-lg bg-slate-800 border border-slate-700 p-4 text-center">
-          <p className="mb-3 text-sm text-slate-300">Who serves first in set {set.number}?</p>
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={() => chooseServer(home.id)}
-              className="rounded-lg bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500"
-            >
-              {home.name}
-            </button>
-            <button
-              onClick={() => chooseServer(away.id)}
-              className="rounded-lg bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500"
-            >
-              {away.name}
-            </button>
+      <div className="grid items-stretch gap-4 lg:grid-cols-2">
+        {!servingTeamId ? (
+          <div className="rounded-lg border border-slate-700 bg-slate-800 p-4 text-center">
+            <p className="mb-3 text-sm text-slate-300">
+              Who serves first in set {set.number}?
+            </p>
+            <div className="flex justify-center gap-3">
+              <button
+                onClick={() => chooseServer(home.id)}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500"
+              >
+                {home.name}
+              </button>
+              <button
+                onClick={() => chooseServer(away.id)}
+                className="rounded-lg bg-sky-600 px-4 py-2 font-semibold hover:bg-sky-500"
+              >
+                {away.name}
+              </button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="rounded-lg bg-slate-800 border border-slate-700 p-4 space-y-4">
+        ) : (
+          <div className="space-y-4 rounded-lg border border-slate-700 bg-slate-800 p-4">
           {/* Team toggle */}
           <div className="flex gap-1 rounded-lg bg-slate-900 p-1">
             {(['home', 'away'] as const).map((side) => (
@@ -525,6 +528,8 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           )}
         </div>
       )}
+        <CourtPanel />
+      </div>
 
       {/* Current rally log + undo */}
       <div className="mt-4 flex items-start gap-2">
@@ -561,6 +566,46 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           ↩ Undo
         </button>
       </div>
+    </section>
+  )
+}
+
+function CourtPanel() {
+  return (
+    <section
+      aria-label="Volleyball court image placeholder"
+      className="rounded-lg border border-slate-700 bg-slate-800 p-4"
+    >
+      <h3 className="mb-1 text-center text-sm font-semibold text-slate-200">Court view</h3>
+      <p className="mb-3 text-center text-xs text-slate-400">
+        Ball-path editing can be added here
+      </p>
+      <svg
+        viewBox="0 0 600 360"
+        role="img"
+        aria-label="Empty horizontal top-down volleyball court"
+        className="mx-auto max-h-[480px] w-full"
+      >
+        <rect x="12" y="22" width="576" height="316" rx="12" fill="#0f172a" />
+        <rect x="28" y="46" width="544" height="268" fill="#14532d" />
+        <rect x="28" y="46" width="272" height="268" fill="#166534" />
+        <rect x="300" y="46" width="272" height="268" fill="#15803d" />
+        <g fill="none" stroke="#e2e8f0" strokeWidth="3">
+          <rect x="28" y="46" width="544" height="268" />
+          <line x1="210" y1="46" x2="210" y2="314" />
+          <line x1="300" y1="46" x2="300" y2="314" />
+          <line x1="390" y1="46" x2="390" y2="314" />
+        </g>
+        <line
+          x1="300"
+          y1="46"
+          x2="300"
+          y2="314"
+          stroke="#94a3b8"
+          strokeDasharray="8 6"
+          strokeWidth="7"
+        />
+      </svg>
     </section>
   )
 }

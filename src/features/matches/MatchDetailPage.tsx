@@ -111,7 +111,7 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-6">
+    <div className="w-full px-4 py-6">
       <button onClick={onBack} className="mb-4 text-sm text-sky-400 hover:text-sky-300">
         ← Matches
       </button>
