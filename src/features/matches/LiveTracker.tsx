@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
 import {
@@ -188,31 +188,70 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
   const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
   const [busy, setBusy] = useState(false)
+  const handledPointRef = useRef<string | null>(null)
 
   const servingTeamId =
     openRally?.servingTeamId ??
     lastDone?.winnerTeamId ??
     (pendingServer?.setId === set.id ? pendingServer.teamId : undefined)
 
-  // when a rally ends, preselect the next server's serve (state adjustment during render)
-  const rallyKey = `${set.id}:${openRally?.id ?? 'new'}`
-  const [prevRallyKey, setPrevRallyKey] = useState(rallyKey)
-  if (prevRallyKey !== rallyKey) {
-    setPrevRallyKey(rallyKey)
-    if (!openRally && servingTeamId) {
-      setTeamSide(servingTeamId === match.homeTeamId ? 'home' : 'away')
-      setSelectedSkill('S')
-      setErrorSkillCode(null)
-      setPlayerId(undefined)
+  useEffect(() => {
+    if (
+      openRally?.id ||
+      !lastDone?.winnerTeamId ||
+      !rallies ||
+      !homePlayers ||
+      !awayPlayers ||
+      !setContacts
+    ) {
+      return
     }
-  }
+
+    const pointKey = `${set.id}:${lastDone.id}`
+    if (handledPointRef.current === pointKey) return
+    handledPointRef.current = pointKey
+
+    const nextServingTeamId = lastDone.winnerTeamId
+    setTeamSide(nextServingTeamId === match.homeTeamId ? 'home' : 'away')
+    setPlayerId(
+      playerAtPositionOne(
+        nextServingTeamId,
+        match.homeTeamId,
+        homePlayers,
+        awayPlayers,
+        rallies,
+        setContacts,
+      )?.id,
+    )
+    setSelectedSkill(null)
+    setErrorSkillCode(null)
+  }, [
+    awayPlayers,
+    homePlayers,
+    lastDone?.id,
+    lastDone?.winnerTeamId,
+    match.homeTeamId,
+    openRally?.id,
+    rallies,
+    set.id,
+    setContacts,
+  ])
 
   function chooseServer(teamId: ID) {
     setPendingServer({ setId: set.id, teamId })
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
-    setSelectedSkill('S')
+    setSelectedSkill(null)
     setErrorSkillCode(null)
-    setPlayerId(undefined)
+    setPlayerId(
+      playerAtPositionOne(
+        teamId,
+        match.homeTeamId,
+        homePlayers,
+        awayPlayers,
+        rallies,
+        setContacts,
+      )?.id,
+    )
   }
 
   if (!rallies || !homePlayers || !awayPlayers || !contacts || !setContacts) return null
@@ -265,8 +304,8 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         evaluationCode,
         errorType: selectedErrorType,
       })
-      setPlayerId(undefined)
       if (!doesContactEndRally(skillCode, evaluationCode)) {
+        setPlayerId(undefined)
         if (shouldSwitchTeamSide(skillCode, evaluationCode)) {
           setTeamSide((s) => (s === 'home' ? 'away' : 'home'))
         }
@@ -995,6 +1034,24 @@ function rotationsForTeam(rallies: Rally[], teamId: ID): number {
 function rotateLineup(lineup: (Player | undefined)[], rotations: number): (Player | undefined)[] {
   const offset = rotations % lineup.length
   return [...lineup.slice(offset), ...lineup.slice(0, offset)]
+}
+
+function playerAtPositionOne(
+  teamId: ID,
+  homeTeamId: ID,
+  homePlayers: Player[] | undefined,
+  awayPlayers: Player[] | undefined,
+  rallies: Rally[] | undefined,
+  setContacts: Contact[] | undefined,
+): Player | undefined {
+  const players = teamId === homeTeamId ? homePlayers : awayPlayers
+  if (!players || !rallies || !setContacts) return undefined
+  const middleBlockers = activeMiddleBlockerPair(players, setContacts, teamId)
+  const lineup = rotateLineup(
+    startingLineup(players, middleBlockers),
+    rotationsForTeam(rallies, teamId),
+  )
+  return lineup[0]
 }
 
 function ScoreSide({ name, serving, right }: { name: string; serving: boolean; right?: boolean }) {
