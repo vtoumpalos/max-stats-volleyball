@@ -9,13 +9,26 @@ import {
   LEGACY_OUTCOME_LABELS,
   SKILL_LABELS,
 } from '../../db/types'
-import type { Contact, GameSet, ID, Player, Rally } from '../../db/types'
+import type { Contact, GameSet, ID, Player, Rally, Team } from '../../db/types'
 
 interface PlayerSetStats {
   teamId: ID
   playerId?: ID
   total: number
   events: Map<string, number>
+}
+
+function contactDescription(contact: Contact): string {
+  if (contact.errorType && !contact.skillCode && !contact.evaluationCode) {
+    return `Generic error — ${ERROR_TYPE_LABELS[contact.errorType]}`
+  }
+  if (contact.skillCode && contact.evaluationCode) {
+    return `${contact.skillCode}${contact.evaluationCode} — ${SKILL_LABELS[contact.skillCode]}: ${EVALUATION_LABELS[contact.skillCode][contact.evaluationCode] ?? ''}${contact.errorType ? ` (${ERROR_TYPE_LABELS[contact.errorType]})` : ''}`
+  }
+  return `Legacy ${contact.action ?? 'contact'}: ${
+    contact.result?.replaceAll('_', ' ') ??
+    (contact.outcome ? LEGACY_OUTCOME_LABELS[contact.outcome] : 'recorded')
+  }${contact.rating !== undefined ? ` (${contact.rating})` : ''}`
 }
 
 function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
@@ -35,15 +48,7 @@ function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
     }
 
     stats.total++
-    const label =
-      contact.errorType && !contact.skillCode && !contact.evaluationCode
-        ? `Generic error — ${ERROR_TYPE_LABELS[contact.errorType]}`
-        : contact.skillCode && contact.evaluationCode
-        ? `${contact.skillCode}${contact.evaluationCode} — ${SKILL_LABELS[contact.skillCode]}: ${EVALUATION_LABELS[contact.skillCode][contact.evaluationCode] ?? ''}${contact.errorType ? ` (${ERROR_TYPE_LABELS[contact.errorType]})` : ''}`
-        : `Legacy ${contact.action ?? 'contact'}: ${
-            contact.result?.replaceAll('_', ' ') ??
-            (contact.outcome ? LEGACY_OUTCOME_LABELS[contact.outcome] : 'recorded')
-          }${contact.rating !== undefined ? ` (${contact.rating})` : ''}`
+    const label = contactDescription(contact)
     stats.events.set(label, (stats.events.get(label) ?? 0) + 1)
   }
   return [...summaries.values()]
@@ -108,6 +113,19 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
       contacts.some((contact) => contact.rallyId === lastCurrentRally.id),
   )
   const playerById = new Map(players.map((player) => [player.id, player]))
+  const teamById = new Map<ID, Team>([
+    [home.id, home],
+    [away.id, away],
+  ])
+  const contactsByRally = new Map<ID, Contact[]>()
+  for (const contact of contacts) {
+    const rallyContacts = contactsByRally.get(contact.rallyId) ?? []
+    rallyContacts.push(contact)
+    contactsByRally.set(contact.rallyId, rallyContacts)
+  }
+  for (const rallyContacts of contactsByRally.values()) {
+    rallyContacts.sort((a, b) => b.seq - a.seq)
+  }
 
   let homeSetWins = 0
   let awaySetWins = 0
@@ -216,27 +234,94 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
       <ul className="space-y-2">
         {sets.map((set) => {
           const score = finalScore(set, rallies)
+          const completedRallies = matchRallies
+            .filter((rally) => rally.setId === set.id && rally.winnerTeamId)
+            .sort((a, b) => b.seq - a.seq)
           return (
             <li
               key={set.id}
-              className="flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2"
+              className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-2"
             >
-              <span className="flex-1 font-medium">Set {set.number}</span>
-              {score && (
-                <span className="font-mono tabular-nums text-slate-200">
-                  {score.home}–{score.away}
+              <div className="flex items-center gap-2">
+                <span className="flex-1 font-medium">Set {set.number}</span>
+                {score && (
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {score.home}–{score.away}
+                  </span>
+                )}
+                <span className="text-xs text-slate-400">to {set.pointsToWin}</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-xs ${
+                    set.status === 'in_progress'
+                      ? 'bg-emerald-900 text-emerald-300'
+                      : 'bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {set.status === 'in_progress' ? 'Live' : 'Done'}
                 </span>
-              )}
-              <span className="text-xs text-slate-400">to {set.pointsToWin}</span>
-              <span
-                className={`rounded px-1.5 py-0.5 text-xs ${
-                  set.status === 'in_progress'
-                    ? 'bg-emerald-900 text-emerald-300'
-                    : 'bg-slate-700 text-slate-300'
-                }`}
-              >
-                {set.status === 'in_progress' ? 'Live' : 'Done'}
-              </span>
+              </div>
+              <details className="mt-2 border-t border-slate-700 pt-2">
+                <summary className="cursor-pointer text-sm text-sky-300">
+                  Completed point actions ({completedRallies.length})
+                </summary>
+                {completedRallies.length === 0 ? (
+                  <p className="mt-2 text-sm text-slate-500">
+                    No completed point actions yet.
+                  </p>
+                ) : (
+                  <ol className="mt-2 space-y-3">
+                    {completedRallies.map((rally) => {
+                      const rallyContacts = contactsByRally.get(rally.id) ?? []
+                      const winnerName = rally.winnerTeamId
+                        ? teamById.get(rally.winnerTeamId)?.name ?? 'Unknown team'
+                        : 'Unknown team'
+                      return (
+                        <li
+                          key={rally.id}
+                          className="rounded-md bg-slate-900/60 p-2 text-sm"
+                        >
+                          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="font-medium">
+                              Point {rally.seq} · {winnerName} won
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-300">
+                              {rally.homeScoreAfter ?? 0}–{rally.awayScoreAfter ?? 0}
+                            </span>
+                          </div>
+                          {rallyContacts.length === 0 ? (
+                            <p className="text-xs text-slate-500">No actions recorded.</p>
+                          ) : (
+                            <ol className="space-y-1">
+                              {rallyContacts.map((contact) => {
+                                const player = contact.playerId
+                                  ? playerById.get(contact.playerId)
+                                  : undefined
+                                const teamName =
+                                  teamById.get(contact.teamId)?.name ?? 'Unknown team'
+                                const playerName = player
+                                  ? `#${player.number}${player.name ? ` ${player.name}` : ''}`
+                                  : contact.playerId
+                                    ? 'Player unavailable'
+                                    : 'Unassigned'
+                                return (
+                                  <li
+                                    key={contact.id}
+                                    className="text-slate-300"
+                                  >
+                                    <span className="text-slate-500">{contact.seq}.</span>{' '}
+                                    <span className="text-slate-400">{teamName}</span> ·{' '}
+                                    <span>{playerName}</span> · {contactDescription(contact)}
+                                  </li>
+                                )
+                              })}
+                            </ol>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
+              </details>
             </li>
           )
         })}
