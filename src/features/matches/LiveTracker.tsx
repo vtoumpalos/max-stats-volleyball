@@ -62,6 +62,56 @@ const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
   bad_contact: 'BC',
   foot_fault: 'FF',
 }
+
+type StatisticsSkill = SkillCode
+type StatisticsTab = StatisticsSkill | 'generic-errors'
+
+interface PlayerActionStats {
+  teamId: ID
+  playerId?: ID
+  points: number
+  errors: number
+  attempts: number
+}
+
+function summarizeSkillContacts(
+  contacts: Contact[],
+  tab: StatisticsTab,
+): PlayerActionStats[] {
+  const summaries = new Map<string, PlayerActionStats>()
+  for (const contact of contacts) {
+    const isGenericError =
+      !contact.skillCode &&
+      (Boolean(contact.errorType) || contact.action === 'error')
+    if (
+      tab === 'generic-errors'
+        ? !isGenericError
+        : contact.skillCode !== tab || !contact.evaluationCode
+    ) {
+      continue
+    }
+    const key = `${contact.teamId}:${contact.playerId ?? 'unassigned'}`
+    let stats = summaries.get(key)
+    if (!stats) {
+      stats = {
+        teamId: contact.teamId,
+        playerId: contact.playerId,
+        points: 0,
+        errors: 0,
+        attempts: 0,
+      }
+      summaries.set(key, stats)
+    }
+
+    if (tab === 'generic-errors') stats.errors++
+    else if (contact.evaluationCode === '#') stats.points++
+    else if (contact.evaluationCode === '/') stats.errors++
+    else stats.attempts++
+  }
+
+  return [...summaries.values()]
+}
+
 interface CourtPoint {
   across: number
   depth: number
@@ -192,6 +242,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
 
   const [pendingServer, setPendingServer] = useState<{ setId: ID; teamId: ID } | null>(null)
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
+  const [statisticsTab, setStatisticsTab] = useState<StatisticsTab>('A')
   const [substitutingTeamId, setSubstitutingTeamId] = useState<ID | undefined>()
   const [playerId, setPlayerId] = useState<ID | undefined>()
   const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
@@ -487,6 +538,10 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   }
 
   const hasAnything = rallies.length > 0 || contacts.length > 0
+  const setActionStats = summarizeSkillContacts(
+    setContacts,
+    statisticsTab,
+  )
   const substitutionPlayerIds = substitutingTeamId
     ? currentRotationPlayerIds(substitutingTeamId)
     : undefined
@@ -798,6 +853,104 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           </div>
         </div>
       </div>
+
+      <section
+        aria-label={`Set ${set.number} statistics`}
+        className="mt-4 rounded-lg border border-slate-700 bg-slate-800 p-4"
+      >
+        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-300">
+          Set {set.number} statistics
+        </h3>
+        <div
+          className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1 sm:grid-cols-4 lg:grid-cols-8"
+          role="tablist"
+        >
+          {[
+            ...SKILLS.map((skillCode) => ({
+              code: skillCode,
+              label: SKILL_LABELS[skillCode],
+            })),
+            { code: 'generic-errors' as const, label: 'Generic errors' },
+          ].map(({ code, label }) => (
+            <button
+              key={code}
+              id={`statistics-tab-${code}`}
+              aria-controls="set-statistics-panel"
+              aria-selected={statisticsTab === code}
+              className={`rounded-md px-3 py-2 text-sm font-semibold ${
+                statisticsTab === code
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              onClick={() => setStatisticsTab(code)}
+              role="tab"
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          id="set-statistics-panel"
+          aria-labelledby={`statistics-tab-${statisticsTab}`}
+          role="tabpanel"
+        >
+          <div className="overflow-x-auto">
+            <div className="space-y-4">
+              {[home, away].map((team) => {
+                const teamStats = setActionStats.filter((stats) => stats.teamId === team.id)
+                return (
+                  <section key={team.id} aria-label={`${team.name} statistics`}>
+                    <h4 className="mb-1 font-semibold text-slate-200">{team.name}</h4>
+                    {teamStats.length === 0 ? (
+                      <p className="py-2 text-sm text-slate-500">
+                        No contacts for this action yet.
+                      </p>
+                    ) : (
+                      <table className="w-full min-w-[32rem] text-left text-sm">
+                        <thead className="text-xs uppercase text-slate-400">
+                          <tr>
+                            <th className="py-2 pr-3 font-medium">Player</th>
+                            <th className="px-3 py-2 text-right font-medium">Points (#)</th>
+                            <th className="px-3 py-2 text-right font-medium">Errors (/)</th>
+                            <th className="py-2 pl-3 text-right font-medium">Attempts</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-700">
+                          {teamStats.map((stats) => {
+                            const player = stats.playerId
+                              ? playerById.get(stats.playerId)
+                              : undefined
+                            const playerName = player
+                              ? `#${player.number}${player.name ? ` ${player.name}` : ''}`
+                              : stats.playerId
+                                ? 'Player unavailable'
+                                : 'Unassigned'
+                            return (
+                              <tr key={`${stats.teamId}:${stats.playerId ?? 'unassigned'}`}>
+                                <td className="py-2 pr-3 font-medium">{playerName}</td>
+                                <td className="px-3 py-2 text-right tabular-nums">
+                                  {stats.points}
+                                </td>
+                                <td className="px-3 py-2 text-right tabular-nums">
+                                  {stats.errors}
+                                </td>
+                                <td className="py-2 pl-3 text-right tabular-nums">
+                                  {stats.attempts}
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Current rally log + undo */}
       <div className="mt-4 flex items-start gap-2">
