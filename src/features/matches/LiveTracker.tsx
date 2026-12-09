@@ -103,10 +103,9 @@ function summarizeSkillContacts(
       summaries.set(key, stats)
     }
 
-    if (tab === 'generic-errors') stats.errors++
+    stats.attempts++
+    if (tab === 'generic-errors' || contact.evaluationCode === '/') stats.errors++
     else if (contact.evaluationCode === '#') stats.points++
-    else if (contact.evaluationCode === '/') stats.errors++
-    else stats.attempts++
   }
 
   return [...summaries.values()]
@@ -1057,6 +1056,7 @@ function CourtPanel({
     middleBlockerLabels(homePlayers),
     servingTeamId === home.id &&
       (middleBlockerServingTeamId === home.id || homeLineup[0]?.position === 'MB'),
+    servingTeamId === home.id,
   )
   const awayView = teamCourtView(
     away,
@@ -1069,6 +1069,7 @@ function CourtPanel({
     middleBlockerLabels(awayPlayers),
     servingTeamId === away.id &&
       (middleBlockerServingTeamId === away.id || awayLineup[0]?.position === 'MB'),
+    servingTeamId === away.id,
   )
   const markers = [...homeView.markers, ...awayView.markers]
   const offCourtMarkers = [homeView.offCourtMarker, awayView.offCourtMarker].filter(
@@ -1087,6 +1088,7 @@ function CourtPanel({
     position,
     isPasser,
     isOffCourt,
+    isServer,
   }: CourtMarker) {
     return (
       <span
@@ -1094,10 +1096,10 @@ function CourtPanel({
         role="img"
         aria-label={
           player
-            ? `${teamName}, ${role}, player #${player.number}`
+            ? `${teamName}, ${role}${isServer ? ', serving player' : ''}, player #${player.number}`
             : `${teamName}, ${role} not assigned`
         }
-        title={`${teamName} · ${role}${player ? ` · #${player.number}` : ''}`}
+        title={`${teamName} · ${role}${isServer ? ' · Serving' : ''}${player ? ` · #${player.number}` : ''}`}
         style={
           isOffCourt
             ? undefined
@@ -1106,7 +1108,11 @@ function CourtPanel({
         className={`${isOffCourt ? 'relative' : 'absolute -translate-x-1/2 -translate-y-1/2'} flex size-[clamp(2rem,4vw,3rem)] flex-col items-center justify-center gap-0.5 rounded-full border-2 text-sm font-bold leading-none text-white shadow-md ${
           player
             ? `${side === 'home' ? 'bg-sky-600' : 'bg-rose-600'} ${
-                isPasser ? 'border-orange-400 ring-2 ring-orange-400' : 'border-white'
+                isServer
+                  ? 'z-10 border-amber-300 ring-4 ring-amber-300/90'
+                  : isPasser
+                    ? 'border-orange-400 ring-2 ring-orange-400'
+                    : 'border-white'
               }`
             : 'border-white bg-slate-700'
         }`}
@@ -1210,6 +1216,7 @@ interface CourtMarker {
   position: { left: number; top: number }
   isPasser: boolean
   isOffCourt?: boolean
+  isServer?: boolean
 }
 
 interface SetterPath {
@@ -1228,6 +1235,7 @@ function teamCourtView(
   receives: boolean,
   middleLabels: Map<ID, 'MB1' | 'MB2'>,
   middleBlockerServing: boolean,
+  servingTeam: boolean,
 ): { markers: CourtMarker[]; offCourtMarker?: CourtMarker; setterPath?: SetterPath } {
   const active = roster
     .filter((player) => player.active)
@@ -1274,6 +1282,7 @@ function teamCourtView(
             : player?.position ?? `Position ${rotationPosition}`,
         position: courtPointOnBoard(side, ROTATION_SPOTS[index]),
         isPasser: false,
+        isServer: servingTeam && rotationPosition === 1,
       }
     })
     const middleBlockerCount = active.filter((player) => player.position === 'MB').length
