@@ -186,43 +186,52 @@ export async function logContact(input: LogContactInput): Promise<void> {
  * any newer empty set is removed.
  */
 export async function undoLastContact(matchId: ID): Promise<void> {
-  await db.transaction('rw', db.matches, db.sets, db.rallies, db.contacts, async () => {
-    const sets = (await db.sets.where('matchId').equals(matchId).toArray()).sort(
-      (a, b) => b.number - a.number,
-    )
-    for (const set of sets) {
-      const rallies = (await db.rallies.where('setId').equals(set.id).sortBy('seq')).reverse()
-      for (const rally of rallies) {
-        const contacts = await db.contacts.where('rallyId').equals(rally.id).sortBy('seq')
-        if (contacts.length === 0) {
-          // stray empty rally — clean it up and keep looking
-          await db.rallies.delete(rally.id)
-          continue
-        }
-
-        await db.contacts.delete(contacts[contacts.length - 1].id)
-
-        if (rally.winnerTeamId) {
-          await db.rallies.update(rally.id, {
-            winnerTeamId: undefined,
-            homeScoreAfter: undefined,
-            awayScoreAfter: undefined,
-          })
-          // newer sets can only exist empty; remove them and reopen this one
-          for (const s of sets.filter((s) => s.number > set.number)) {
-            await db.rallies.where('setId').equals(s.id).delete()
-            await db.sets.delete(s.id)
+  await db.transaction(
+    'rw',
+    db.matches,
+    db.sets,
+    db.setLineups,
+    db.rallies,
+    db.contacts,
+    async () => {
+      const sets = (await db.sets.where('matchId').equals(matchId).toArray()).sort(
+        (a, b) => b.number - a.number,
+      )
+      for (const set of sets) {
+        const rallies = (await db.rallies.where('setId').equals(set.id).sortBy('seq')).reverse()
+        for (const rally of rallies) {
+          const contacts = await db.contacts.where('rallyId').equals(rally.id).sortBy('seq')
+          if (contacts.length === 0) {
+            // stray empty rally — clean it up and keep looking
+            await db.rallies.delete(rally.id)
+            continue
           }
-          await db.sets.update(set.id, { status: 'in_progress' })
-          await db.matches.update(matchId, { status: 'in_progress' })
+
+          await db.contacts.delete(contacts[contacts.length - 1].id)
+
+          if (rally.winnerTeamId) {
+            await db.rallies.update(rally.id, {
+              winnerTeamId: undefined,
+              homeScoreAfter: undefined,
+              awayScoreAfter: undefined,
+            })
+            // newer sets can only exist empty; remove them and reopen this one
+            for (const s of sets.filter((s) => s.number > set.number)) {
+              await db.rallies.where('setId').equals(s.id).delete()
+              await db.setLineups.where('setId').equals(s.id).delete()
+              await db.sets.delete(s.id)
+            }
+            await db.sets.update(set.id, { status: 'in_progress' })
+            await db.matches.update(matchId, { status: 'in_progress' })
+          }
+          if (contacts.length === 1) {
+            await db.rallies.delete(rally.id)
+          }
+          return
         }
-        if (contacts.length === 1) {
-          await db.rallies.delete(rally.id)
-        }
-        return
       }
-    }
-  })
+    },
+  )
 }
 
 export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
@@ -298,12 +307,13 @@ export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
  * score, and only a completely empty in-progress set is removed.
  */
 export async function endMatchNow(matchId: ID): Promise<void> {
-  await db.transaction('rw', db.matches, db.sets, db.rallies, async () => {
+  await db.transaction('rw', db.matches, db.sets, db.setLineups, db.rallies, async () => {
     const sets = await db.sets.where('matchId').equals(matchId).toArray()
     for (const s of sets) {
       if (s.status !== 'in_progress') continue
       const rallyCount = await db.rallies.where('setId').equals(s.id).count()
       if (rallyCount === 0) {
+        await db.setLineups.where('setId').equals(s.id).delete()
         await db.sets.delete(s.id)
       } else {
         await db.sets.update(s.id, { status: 'completed' })

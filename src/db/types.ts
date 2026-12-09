@@ -37,6 +37,14 @@ export interface GameSet {
   status: 'in_progress' | 'completed'
 }
 
+export interface SetLineup {
+  id: ID
+  setId: ID
+  teamId: ID
+  playerIds: [ID, ID, ID, ID, ID, ID]
+  liberoId?: ID
+}
+
 export interface Rally {
   id: ID
   matchId: ID

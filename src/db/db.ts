@@ -6,6 +6,7 @@ import type {
   Match,
   Player,
   Rally,
+  SetLineup,
   SkillCode,
   Team,
 } from './types'
@@ -18,6 +19,7 @@ const STORES = {
   rallies: 'id, matchId, setId, [setId+seq]',
   contacts: 'id, matchId, rallyId, playerId, [rallyId+seq]',
 }
+const SET_LINEUP_STORE = 'id, setId, teamId, &[setId+teamId]'
 
 const LEGACY_RESULT_CODES: Record<
   string,
@@ -50,6 +52,7 @@ class VolleyDB extends Dexie {
   players!: Table<Player, string>
   matches!: Table<Match, string>
   sets!: Table<GameSet, string>
+  setLineups!: Table<SetLineup, string>
   rallies!: Table<Rally, string>
   contacts!: Table<Contact, string>
 
@@ -67,6 +70,7 @@ class VolleyDB extends Dexie {
           contact.evaluationCode = codes.evaluationCode
         })
       })
+    this.version(3).stores({ ...STORES, setLineups: SET_LINEUP_STORE })
   }
 }
 

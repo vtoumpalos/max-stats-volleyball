@@ -20,7 +20,8 @@ export async function renameTeam(id: ID, name: string): Promise<void> {
 
 export async function deleteTeam(id: ID): Promise<void> {
   // Remove the team together with its roster
-  await db.transaction('rw', db.teams, db.players, async () => {
+  await db.transaction('rw', db.teams, db.players, db.setLineups, async () => {
+    await db.setLineups.where('teamId').equals(id).delete()
     await db.players.where('teamId').equals(id).delete()
     await db.teams.delete(id)
   })
@@ -90,10 +91,22 @@ export async function createMatch(
 
 export async function deleteMatch(id: ID): Promise<void> {
   // Remove the match together with all of its recorded data
-  await db.transaction('rw', db.matches, db.sets, db.rallies, db.contacts, async () => {
-    await db.contacts.where('matchId').equals(id).delete()
-    await db.rallies.where('matchId').equals(id).delete()
-    await db.sets.where('matchId').equals(id).delete()
-    await db.matches.delete(id)
-  })
+  await db.transaction(
+    'rw',
+    db.matches,
+    db.sets,
+    db.setLineups,
+    db.rallies,
+    db.contacts,
+    async () => {
+      await db.contacts.where('matchId').equals(id).delete()
+      await db.rallies.where('matchId').equals(id).delete()
+      const sets = await db.sets.where('matchId').equals(id).toArray()
+      for (const set of sets) {
+        await db.setLineups.where('setId').equals(set.id).delete()
+      }
+      await db.sets.where('matchId').equals(id).delete()
+      await db.matches.delete(id)
+    },
+  )
 }
