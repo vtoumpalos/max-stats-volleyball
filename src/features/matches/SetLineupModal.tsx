@@ -14,12 +14,16 @@ interface LineupDraft {
 }
 
 interface Props {
+  mode?: 'setup' | 'substitution'
   setNumber: number
   home: Team
   away: Team
   homePlayers: Player[]
   awayPlayers: Player[]
   existingLineups: SetLineup[]
+  substitutionTeamId?: ID
+  substitutionPlayerIds?: (ID | undefined)[]
+  onCancel?: () => void
   onSave: (lineups: [SetLineupDraft, SetLineupDraft]) => Promise<void>
 }
 
@@ -45,30 +49,60 @@ function draftFromExisting(lineup: SetLineup | undefined): LineupDraft {
 function completeDraft(draft: LineupDraft, teamId: ID): SetLineupDraft | undefined {
   const [p1, p2, p3, p4, p5, p6] = draft.playerIds
   if (!p1 || !p2 || !p3 || !p4 || !p5 || !p6) return undefined
+  const playerIds: [ID, ID, ID, ID, ID, ID] = [p1, p2, p3, p4, p5, p6]
+  if (new Set(playerIds).size !== playerIds.length || playerIds.includes(draft.liberoId ?? '')) {
+    return undefined
+  }
   return {
     teamId,
-    playerIds: [p1, p2, p3, p4, p5, p6],
+    playerIds,
     liberoId: draft.liberoId,
   }
 }
 
 export default function SetLineupModal({
+  mode = 'setup',
   setNumber,
   home,
   away,
   homePlayers,
   awayPlayers,
   existingLineups,
+  substitutionTeamId,
+  substitutionPlayerIds,
+  onCancel,
   onSave,
 }: Props) {
-  const [drafts, setDrafts] = useState<[LineupDraft, LineupDraft]>([
-    draftFromExisting(existingLineups.find((lineup) => lineup.teamId === home.id)),
-    draftFromExisting(existingLineups.find((lineup) => lineup.teamId === away.id)),
-  ])
-  const [teamIndex, setTeamIndex] = useState<0 | 1>(0)
+  const [drafts, setDrafts] = useState<[LineupDraft, LineupDraft]>(() => {
+    const homeLineup = existingLineups.find((lineup) => lineup.teamId === home.id)
+    const awayLineup = existingLineups.find((lineup) => lineup.teamId === away.id)
+    const homeDraft = draftFromExisting(homeLineup)
+    const awayDraft = draftFromExisting(awayLineup)
+
+    if (mode === 'substitution' && substitutionTeamId) {
+      const currentDraft: LineupDraft = {
+        playerIds: [
+          ...(substitutionPlayerIds ?? (substitutionTeamId === home.id
+            ? homeLineup?.playerIds
+            : awayLineup?.playerIds) ?? []),
+        ],
+        liberoId:
+          substitutionTeamId === home.id ? homeLineup?.liberoId : awayLineup?.liberoId,
+      }
+      return substitutionTeamId === home.id
+        ? [currentDraft, awayDraft]
+        : [homeDraft, currentDraft]
+    }
+
+    return [homeDraft, awayDraft]
+  })
+  const [teamIndex, setTeamIndex] = useState<0 | 1>(
+    mode === 'substitution' && substitutionTeamId === away.id ? 1 : 0,
+  )
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
+  const isSubstitution = mode === 'substitution'
   const team = teamIndex === 0 ? home : away
   const roster = teamIndex === 0 ? homePlayers : awayPlayers
   const draft = drafts[teamIndex]
@@ -150,12 +184,24 @@ export default function SetLineupModal({
   async function saveLineups() {
     const homeLineup = makeLineup(0)
     const awayLineup = makeLineup(1)
-    if (!homeLineup || !awayLineup) return
+    let lineupsToSave: [SetLineupDraft, SetLineupDraft]
+    if (isSubstitution) {
+      const currentLineup = teamIndex === 0 ? homeLineup : awayLineup
+      if (!currentLineup) return
+      const otherLineup = teamIndex === 0 ? awayLineup : homeLineup
+      lineupsToSave =
+        teamIndex === 0
+          ? [currentLineup, otherLineup ?? currentLineup]
+          : [otherLineup ?? currentLineup, currentLineup]
+    } else {
+      if (!homeLineup || !awayLineup) return
+      lineupsToSave = [homeLineup, awayLineup]
+    }
 
     setBusy(true)
     setSaveError(null)
     try {
-      await onSave([homeLineup, awayLineup])
+      await onSave(lineupsToSave)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -174,15 +220,18 @@ export default function SetLineupModal({
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="set-lineup-title" className="text-xl font-bold">
-              Set {setNumber} lineups
+              {isSubstitution
+                ? `Set ${setNumber} · Substitute players`
+                : `Set ${setNumber} lineups`}
             </h2>
             <p className="mt-1 text-sm text-slate-400">
-              Choose six players, then drag their markers to arrange positions 1–6. Selecting a
-              player places them in a random open position.
+              {isSubstitution
+                ? 'Drag an available player onto a court position to replace that player. You can make several substitutions before saving.'
+                : 'Choose six players, then drag their markers to arrange positions 1–6. Selecting a player places them in a random open position.'}
             </p>
           </div>
           <p className="rounded-full bg-slate-800 px-3 py-1 text-sm font-medium">
-            {teamIndex + 1} of 2 · {team.name}
+            {isSubstitution ? `Substituting · ${team.name}` : `${teamIndex + 1} of 2 · ${team.name}`}
           </p>
         </div>
 
@@ -310,7 +359,16 @@ export default function SetLineupModal({
             {draft.playerIds.filter(Boolean).length} of 6 positions filled
           </p>
           <div className="flex gap-2">
-            {teamIndex === 1 && (
+            {isSubstitution ? (
+              <button
+                className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800"
+                disabled={busy}
+                onClick={onCancel}
+                type="button"
+              >
+                Cancel
+              </button>
+            ) : teamIndex === 1 && (
               <button
                 className="rounded-lg border border-slate-600 px-4 py-2 text-sm hover:bg-slate-800"
                 onClick={() => setTeamIndex(0)}
@@ -319,7 +377,7 @@ export default function SetLineupModal({
                 Back to {home.name}
               </button>
             )}
-            {teamIndex === 0 ? (
+            {!isSubstitution && teamIndex === 0 ? (
               <button
                 className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold hover:bg-sky-500 disabled:opacity-40"
                 disabled={!currentLineup}
@@ -331,11 +389,17 @@ export default function SetLineupModal({
             ) : (
               <button
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-40"
-                disabled={!currentLineup || busy}
+                disabled={
+                  (isSubstitution ? !completeDraft(draft, team.id) : !currentLineup) || busy
+                }
                 onClick={() => void saveLineups()}
                 type="button"
               >
-                {busy ? 'Saving…' : 'Save lineups and start set'}
+                {busy
+                  ? 'Saving…'
+                  : isSubstitution
+                    ? 'Save substitutions'
+                    : 'Save lineups and start set'}
               </button>
             )}
           </div>

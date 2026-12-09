@@ -192,6 +192,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
 
   const [pendingServer, setPendingServer] = useState<{ setId: ID; teamId: ID } | null>(null)
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
+  const [substitutingTeamId, setSubstitutingTeamId] = useState<ID | undefined>()
   const [playerId, setPlayerId] = useState<ID | undefined>()
   const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
   const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
@@ -388,6 +389,88 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     })
   }
 
+  async function saveSubstitutions(lineups: [SetLineupDraft, SetLineupDraft]) {
+    if (!substitutingTeamId) throw new Error('Choose a team before saving substitutions.')
+    if (!rallies || !setContacts || !setLineups || !homePlayers || !awayPlayers) {
+      throw new Error('Match data is still loading.')
+    }
+
+    const editedLineup = lineups[substitutingTeamId === home.id ? 0 : 1]
+    const roster = substitutingTeamId === home.id ? homePlayers : awayPlayers
+    const existing = setLineups.find((lineup) => lineup.teamId === substitutingTeamId)
+    if (!existing) throw new Error('The saved lineup for this team could not be found.')
+
+    const rotations = rotationsForTeam(rallies, substitutingTeamId)
+    const startingPlayerIds = rotateLineup(
+      editedLineup.playerIds,
+      (6 - (rotations % 6)) % 6,
+    )
+    const initialMiddleBlockers = roster
+      .filter((player) => player.active && player.position === 'MB')
+      .sort((a, b) => a.number - b.number)
+    const currentMiddleBlockers = activeMiddleBlockerPair(
+      roster,
+      setContacts,
+      substitutingTeamId,
+    )
+    if (
+      initialMiddleBlockers.length >= 2 &&
+      currentMiddleBlockers[0]?.id === initialMiddleBlockers[1].id
+    ) {
+      const firstIndex = startingPlayerIds.indexOf(initialMiddleBlockers[0].id)
+      const secondIndex = startingPlayerIds.indexOf(initialMiddleBlockers[1].id)
+      if (firstIndex >= 0 && secondIndex >= 0) {
+        const firstPlayerId = startingPlayerIds[firstIndex]
+        const secondPlayerId = startingPlayerIds[secondIndex]
+        if (firstPlayerId && secondPlayerId) {
+          startingPlayerIds[firstIndex] = secondPlayerId
+          startingPlayerIds[secondIndex] = firstPlayerId
+        }
+      }
+    }
+
+    const playerIds = toSixPlayerIds(startingPlayerIds)
+    if (!playerIds) throw new Error('A substitution must leave six players on court.')
+
+    await db.transaction('rw', db.setLineups, async () => {
+      const updated = await db.setLineups.update(existing.id, {
+        playerIds,
+        liberoId: editedLineup.liberoId,
+      })
+      if (updated === 0) {
+        throw new Error('The saved lineup was removed before substitutions could be saved.')
+      }
+    })
+    setSubstitutingTeamId(undefined)
+  }
+
+  function currentRotationPlayerIds(teamId: ID): (ID | undefined)[] {
+    if (!rallies || !setContacts || !setLineups || !homePlayers || !awayPlayers) {
+      throw new Error('Match data is still loading.')
+    }
+    const roster = teamId === home.id ? homePlayers : awayPlayers
+    const lineup = setLineups.find((entry) => entry.teamId === teamId)
+    if (!lineup) throw new Error(`The saved lineup for ${team.name} could not be found.`)
+    const middleBlockers = activeMiddleBlockerPair(roster, setContacts, teamId)
+    const rotatedPlayers = rotateLineup(
+      lineupFromSetLineup(roster, lineup, middleBlockers),
+      rotationsForTeam(rallies, teamId),
+    )
+    const usedPlayerIds = new Set<ID>()
+    return rotatedPlayers.map((player) => {
+      if (
+        !player ||
+        player.id === lineup.liberoId ||
+        player.position === 'L' ||
+        usedPlayerIds.has(player.id)
+      ) {
+        return undefined
+      }
+      usedPlayerIds.add(player.id)
+      return player.id
+    })
+  }
+
   if (!homeSetLineup || !awaySetLineup) {
     return (
       <SetLineupModal
@@ -404,6 +487,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   }
 
   const hasAnything = rallies.length > 0 || contacts.length > 0
+  const substitutionPlayerIds = substitutingTeamId
+    ? currentRotationPlayerIds(substitutingTeamId)
+    : undefined
 
   return (
     <section className="mb-8">
@@ -684,18 +770,33 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           )}
         </div>
       )}
-        <CourtPanel
-          home={home}
-          away={away}
-          homePlayers={homePlayers}
-          awayPlayers={awayPlayers}
-          rallies={rallies}
-          setContacts={setContacts}
-          homeSetLineup={homeSetLineup}
-          awaySetLineup={awaySetLineup}
-          middleBlockerServingTeamId={middleBlockerServingTeamId}
-          servingTeamId={servingTeamId}
-        />
+        <div className="space-y-2">
+          <CourtPanel
+            home={home}
+            away={away}
+            homePlayers={homePlayers}
+            awayPlayers={awayPlayers}
+            rallies={rallies}
+            setContacts={setContacts}
+            homeSetLineup={homeSetLineup}
+            awaySetLineup={awaySetLineup}
+            middleBlockerServingTeamId={middleBlockerServingTeamId}
+            servingTeamId={servingTeamId}
+          />
+          <div className="flex flex-wrap justify-end gap-2">
+            {[home, away].map((team) => (
+              <button
+                key={team.id}
+                className="rounded-lg border border-slate-600 px-3 py-2 text-sm text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                disabled={busy}
+                onClick={() => setSubstitutingTeamId(team.id)}
+                type="button"
+              >
+                Substitute {team.name}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Current rally log + undo */}
@@ -735,6 +836,22 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           ↩ Undo
         </button>
       </div>
+      {substitutingTeamId && (
+        <SetLineupModal
+          key={`${set.id}-${substitutingTeamId}-substitution`}
+          mode="substitution"
+          setNumber={set.number}
+          home={home}
+          away={away}
+          homePlayers={homePlayers}
+          awayPlayers={awayPlayers}
+          existingLineups={setLineups}
+          substitutionTeamId={substitutingTeamId}
+          substitutionPlayerIds={substitutionPlayerIds}
+          onCancel={() => setSubstitutingTeamId(undefined)}
+          onSave={saveSubstitutions}
+        />
+      )}
     </section>
   )
 }
@@ -1235,9 +1352,15 @@ function rotationsForTeam(rallies: Rally[], teamId: ID): number {
   ).length
 }
 
-function rotateLineup(lineup: (Player | undefined)[], rotations: number): (Player | undefined)[] {
+function rotateLineup<T>(lineup: T[], rotations: number): T[] {
   const offset = rotations % lineup.length
   return [...lineup.slice(offset), ...lineup.slice(0, offset)]
+}
+
+function toSixPlayerIds(ids: ID[]): [ID, ID, ID, ID, ID, ID] | undefined {
+  const [p1, p2, p3, p4, p5, p6] = ids
+  if (!p1 || !p2 || !p3 || !p4 || !p5 || !p6 || ids.length !== 6) return undefined
+  return [p1, p2, p3, p4, p5, p6]
 }
 
 function playerAtPositionOne(
