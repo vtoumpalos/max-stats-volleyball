@@ -171,6 +171,16 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         : Promise.resolve([] as Contact[]),
     [openRally?.id],
   )
+  const setContacts = useLiveQuery(async () => {
+    const setRallies = await db.rallies.where('setId').equals(set.id).sortBy('seq')
+    const allContacts: Contact[] = []
+    for (const rally of setRallies) {
+      allContacts.push(
+        ...(await db.contacts.where('rallyId').equals(rally.id).sortBy('seq')),
+      )
+    }
+    return allContacts
+  }, [set.id, rallies?.length])
 
   const [pendingServer, setPendingServer] = useState<{ setId: ID; teamId: ID } | null>(null)
   const [teamSide, setTeamSide] = useState<'home' | 'away'>('home')
@@ -205,7 +215,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setPlayerId(undefined)
   }
 
-  if (!rallies || !homePlayers || !awayPlayers || !contacts) return null
+  if (!rallies || !homePlayers || !awayPlayers || !contacts || !setContacts) return null
 
   const homeScore = lastDone?.homeScoreAfter ?? 0
   const awayScore = lastDone?.awayScoreAfter ?? 0
@@ -222,6 +232,20 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     [home.id, home],
     [away.id, away],
   ])
+  const recordedMiddleBlockerServe = contacts.find(
+    (contact) =>
+      contact.teamId === servingTeamId &&
+      contact.skillCode === 'S' &&
+      playerById.get(contact.playerId ?? '')?.position === 'MB',
+  )
+  const selectedMiddleBlockerServe =
+    selectedSkill === 'S' &&
+    playerId &&
+    playerById.get(playerId)?.position === 'MB' &&
+    (teamSide === 'home' ? match.homeTeamId : match.awayTeamId) === servingTeamId
+  const middleBlockerServingTeamId =
+    recordedMiddleBlockerServe?.teamId ??
+    (selectedMiddleBlockerServe ? servingTeamId : undefined)
 
   async function commit(
     skillCode: SkillCode,
@@ -514,6 +538,8 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           homePlayers={homePlayers}
           awayPlayers={awayPlayers}
           rallies={rallies}
+          setContacts={setContacts}
+          middleBlockerServingTeamId={middleBlockerServingTeamId}
           servingTeamId={servingTeamId}
         />
       </div>
@@ -563,6 +589,8 @@ function CourtPanel({
   homePlayers,
   awayPlayers,
   rallies,
+  setContacts,
+  middleBlockerServingTeamId,
   servingTeamId,
 }: {
   home: Team
@@ -570,12 +598,16 @@ function CourtPanel({
   homePlayers: Player[]
   awayPlayers: Player[]
   rallies: Rally[]
+  setContacts: Contact[]
+  middleBlockerServingTeamId?: ID
   servingTeamId?: ID
 }) {
   const homeRotations = rotationsForTeam(rallies, home.id)
   const awayRotations = rotationsForTeam(rallies, away.id)
-  const homeLineup = rotateLineup(startingLineup(homePlayers), homeRotations)
-  const awayLineup = rotateLineup(startingLineup(awayPlayers), awayRotations)
+  const homeMiddleBlockers = activeMiddleBlockerPair(homePlayers, setContacts, home.id)
+  const awayMiddleBlockers = activeMiddleBlockerPair(awayPlayers, setContacts, away.id)
+  const homeLineup = rotateLineup(startingLineup(homePlayers, homeMiddleBlockers), homeRotations)
+  const awayLineup = rotateLineup(startingLineup(awayPlayers, awayMiddleBlockers), awayRotations)
   const homeReceives = servingTeamId === away.id
   const awayReceives = servingTeamId === home.id
   const homeView = teamCourtView(
@@ -585,6 +617,9 @@ function CourtPanel({
     'home',
     homeRotations % 6,
     homeReceives,
+    middleBlockerLabels(homePlayers),
+    !homeReceives &&
+      (middleBlockerServingTeamId === home.id || homeLineup[0]?.position === 'MB'),
   )
   const awayView = teamCourtView(
     away,
@@ -593,6 +628,9 @@ function CourtPanel({
     'away',
     awayRotations % 6,
     awayReceives,
+    middleBlockerLabels(awayPlayers),
+    !awayReceives &&
+      (middleBlockerServingTeamId === away.id || awayLineup[0]?.position === 'MB'),
   )
   const markers = [...homeView.markers, ...awayView.markers]
   const setterPaths = [homeView.setterPath, awayView.setterPath].filter(
@@ -611,6 +649,9 @@ function CourtPanel({
         {servingTeamId
           ? 'Receiving side uses its serve-receive formation'
           : 'Choose the first server to show serve-receive formation'}
+      </p>
+      <p className="mb-3 text-center text-[11px] text-slate-400">
+        Two middle blockers alternate as MB1/MB2; a missed serve by either MB swaps their roles for the rest of the set.
       </p>
       <div className="relative mx-auto w-full overflow-hidden">
         <img
@@ -720,6 +761,8 @@ function teamCourtView(
   side: 'home' | 'away',
   rotationIndex: number,
   receives: boolean,
+  middleLabels: Map<ID, 'MB1' | 'MB2'>,
+  middleBlockerServing: boolean,
 ): { markers: CourtMarker[]; setterPath?: SetterPath } {
   const active = roster
     .filter((player) => player.active)
@@ -727,22 +770,50 @@ function teamCourtView(
   const libero = active.find((player) => player.position === 'L')
 
   if (!receives) {
+    const markers = lineup.map((player, index) => {
+      const rotationPosition = index + 1
+      const isBackRowMiddle =
+        player?.position === 'MB' && [1, 5, 6].includes(rotationPosition)
+      const liberoOnCourt =
+        isBackRowMiddle && libero && !middleBlockerServing
+      return {
+        player: liberoOnCourt ? libero : player,
+        teamName: team.name,
+        side,
+        label: liberoOnCourt
+          ? 'L'
+          : player?.position === 'MB'
+            ? middleLabels.get(player.id) ?? 'MB'
+            : player
+              ? courtRoleLabel(player)
+              : `P${rotationPosition}`,
+        role: liberoOnCourt
+          ? 'Libero'
+          : player?.position === 'MB'
+            ? `Middle blocker · P${rotationPosition}`
+            : player?.position ?? `Position ${rotationPosition}`,
+        position: courtPointOnBoard(side, ROTATION_SPOTS[index]),
+        isPasser: false,
+      }
+    })
+    const middleBlockerCount = active.filter((player) => player.position === 'MB').length
+    if (middleBlockerServing && libero && middleBlockerCount >= 2) {
+      markers.push({
+        player: libero,
+        teamName: team.name,
+        side,
+        label: 'L OUT',
+        role: 'Libero · off court while team serves',
+        position: {
+          left: side === 'home' ? 24 : 83,
+          top: 88,
+        },
+        isPasser: false,
+      })
+    }
+
     return {
-      markers: lineup.map((player, index) => {
-        const rotationPosition = index + 1
-        const isBackRowMiddle =
-          player?.position === 'MB' && [1, 5, 6].includes(rotationPosition)
-        const onCourtPlayer = isBackRowMiddle && libero ? libero : player
-        return {
-          player: onCourtPlayer,
-          teamName: team.name,
-          side,
-          label: `P${rotationPosition}`,
-          role: isBackRowMiddle && libero ? 'Libero' : player?.position ?? `Position ${rotationPosition}`,
-          position: courtPointOnBoard(side, ROTATION_SPOTS[index]),
-          isPasser: false,
-        }
-      }),
+      markers,
     }
   }
 
@@ -753,9 +824,8 @@ function teamCourtView(
   const backMiddle = lineup.find(
     (player, index) => player?.position === 'MB' && [1, 5, 6].includes(index + 1),
   )
-  const middleBlockers = active.filter((player) => player.position === 'MB')
-  const frontMiddleLabel = frontMiddle === middleBlockers[1] ? 'MB2' : 'MB1'
-  const backMiddleLabel = backMiddle === middleBlockers[1] ? 'MB2' : 'MB1'
+  const frontMiddleLabel = frontMiddle ? middleLabels.get(frontMiddle.id) ?? 'MB' : 'MB'
+  const backMiddleLabel = backMiddle ? middleLabels.get(backMiddle.id) ?? 'MB' : 'MB'
   const setter = lineup.find((player) => player?.position === 'S')
   const markers: CourtMarker[] = [
     {
@@ -842,11 +912,68 @@ function courtPointOnBoard(
   return { left, top }
 }
 
-function startingLineup(players: Player[]): (Player | undefined)[] {
+function activeMiddleBlockerPair(
+  players: Player[],
+  setContacts: Contact[],
+  teamId: ID,
+): [Player | undefined, Player | undefined] {
+  const middleBlockers = players
+    .filter((player) => player.active && player.position === 'MB')
+    .sort((a, b) => a.number - b.number)
+  if (middleBlockers.length < 2) {
+    return [middleBlockers[0], middleBlockers[1]]
+  }
+
+  const [initialMb1, initialMb2] = middleBlockers
+  const missedServeCount = setContacts.filter((contact) =>
+    contact.teamId === teamId &&
+    contact.skillCode === 'S' &&
+    (contact.playerId === initialMb1.id || contact.playerId === initialMb2.id) &&
+    (contact.evaluationCode === '=' ||
+      contact.errorType === 'serve_fault'),
+  ).length
+
+  return missedServeCount % 2 === 1
+    ? [initialMb2, initialMb1]
+    : [initialMb1, initialMb2]
+}
+
+function middleBlockerLabels(
+  players: Player[],
+): Map<ID, 'MB1' | 'MB2'> {
+  const labels = new Map<ID, 'MB1' | 'MB2'>()
+  const middleBlockers = players
+    .filter((player) => player.active && player.position === 'MB')
+    .sort((a, b) => a.number - b.number)
+  if (middleBlockers[0]) labels.set(middleBlockers[0].id, 'MB1')
+  if (middleBlockers[1]) labels.set(middleBlockers[1].id, 'MB2')
+  return labels
+}
+
+function courtRoleLabel(player: Player): string {
+  switch (player.position) {
+    case 'S':
+      return 'S'
+    case 'OHF':
+      return 'OH1'
+    case 'OHC':
+      return 'OH2'
+    case 'OPP':
+      return 'OPP'
+    case 'L':
+      return 'L'
+    default:
+      return player.position ?? 'Player'
+  }
+}
+
+function startingLineup(
+  players: Player[],
+  middleBlockers: [Player | undefined, Player | undefined],
+): (Player | undefined)[] {
   const active = players
     .filter((player) => player.active)
     .sort((a, b) => a.number - b.number)
-  const middleBlockers = active.filter((player) => player.position === 'MB')
   return [
     active.find((player) => player.position === 'S'),
     active.find((player) => player.position === 'OHF'),
