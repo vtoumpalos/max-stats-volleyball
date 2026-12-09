@@ -56,6 +56,7 @@ export type ErrorType =
   | 'violation'
   | 'bad_contact'
   | 'foot_fault'
+export type GenericErrorType = 'net_touch' | 'violation' | 'foot_fault'
 export type Outcome = 'point' | 'continue' | 'error'
 
 export type LegacyAction = 'serve' | 'receive' | 'set' | 'attack' | 'block' | 'dig' | 'freeball' | 'error'

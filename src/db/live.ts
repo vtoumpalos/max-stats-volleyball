@@ -3,22 +3,34 @@ import type {
   ErrorType,
   EvaluationCode,
   GameSet,
+  GenericErrorType,
   ID,
   Match,
   Rally,
   SkillCode,
 } from './types'
 
-export interface LogContactInput {
+interface ContactInputBase {
   match: Match
   set: GameSet
   servingTeamId: ID
   teamId: ID
   playerId?: ID
-  skillCode: SkillCode
-  evaluationCode: EvaluationCode
-  errorType?: ErrorType
 }
+
+export type LogContactInput = ContactInputBase &
+  (
+    | {
+        skillCode: SkillCode
+        evaluationCode: EvaluationCode
+        errorType?: ErrorType
+      }
+    | {
+        skillCode?: never
+        evaluationCode?: never
+        errorType: GenericErrorType
+      }
+  )
 
 export function shouldSwitchTeamSide(
   skillCode: SkillCode,
@@ -54,6 +66,10 @@ function rallyWinner(input: LogContactInput): ID | undefined {
     input.teamId === input.match.homeTeamId
       ? input.match.awayTeamId
       : input.match.homeTeamId
+
+  if (!input.skillCode || !input.evaluationCode) {
+    return input.errorType ? otherTeamId : undefined
+  }
 
   if (!doesContactEndRally(input.skillCode, input.evaluationCode)) {
     return undefined

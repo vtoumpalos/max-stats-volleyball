@@ -36,7 +36,9 @@ function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
 
     stats.total++
     const label =
-      contact.skillCode && contact.evaluationCode
+      contact.errorType && !contact.skillCode && !contact.evaluationCode
+        ? `Generic error — ${ERROR_TYPE_LABELS[contact.errorType]}`
+        : contact.skillCode && contact.evaluationCode
         ? `${contact.skillCode}${contact.evaluationCode} — ${SKILL_LABELS[contact.skillCode]}: ${EVALUATION_LABELS[contact.skillCode][contact.evaluationCode] ?? ''}${contact.errorType ? ` (${ERROR_TYPE_LABELS[contact.errorType]})` : ''}`
         : `Legacy ${contact.action ?? 'contact'}: ${
             contact.result?.replaceAll('_', ' ') ??

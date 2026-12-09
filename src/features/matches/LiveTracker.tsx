@@ -18,6 +18,7 @@ import type {
   ErrorType,
   EvaluationCode,
   GameSet,
+  GenericErrorType,
   ID,
   Match,
   Player,
@@ -51,6 +52,7 @@ const ERROR_TYPES: ErrorType[] = [
   'bad_contact',
   'foot_fault',
 ]
+const GENERIC_ERROR_TYPES: GenericErrorType[] = ['net_touch', 'violation', 'foot_fault']
 const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
   serve_fault: 'SF',
   net_touch: 'NT',
@@ -187,6 +189,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [playerId, setPlayerId] = useState<ID | undefined>()
   const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
   const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
+  const [genericErrorSelection, setGenericErrorSelection] = useState(false)
   const [busy, setBusy] = useState(false)
   const handledPointRef = useRef<string | null>(null)
 
@@ -225,6 +228,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     )
     setSelectedSkill(null)
     setErrorSkillCode(null)
+    setGenericErrorSelection(false)
   }, [
     awayPlayers,
     homePlayers,
@@ -242,6 +246,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
     setSelectedSkill(null)
     setErrorSkillCode(null)
+    setGenericErrorSelection(false)
     setPlayerId(
       playerAtPositionOne(
         teamId,
@@ -330,6 +335,24 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     void commit(errorSkillCode, '/', type)
   }
 
+  async function commitGenericError(type: GenericErrorType) {
+    if (!servingTeamId || busy) return
+    setBusy(true)
+    try {
+      await logContact({
+        match,
+        set,
+        servingTeamId,
+        teamId: teamSide === 'home' ? match.homeTeamId : match.awayTeamId,
+        playerId,
+        errorType: type,
+      })
+      setGenericErrorSelection(false)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const hasAnything = rallies.length > 0 || contacts.length > 0
 
   return (
@@ -383,6 +406,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
+                  setGenericErrorSelection(false)
                 }}
                 className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${
                   teamSide === side
@@ -407,6 +431,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
+                  setGenericErrorSelection(false)
                 }}
               >
                 Team
@@ -419,6 +444,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                     setPlayerId(p.id)
                     setSelectedSkill(null)
                     setErrorSkillCode(null)
+                    setGenericErrorSelection(false)
                   }}
                 >
                   #{p.number}
@@ -431,13 +457,40 @@ export default function LiveTracker({ match, set, home, away }: Props) {
           {playerId ? (
             <section aria-label="Player action menu" className="rounded-lg bg-slate-900/60 py-3">
               <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-400">
-                {selectedSkill
+                {genericErrorSelection
+                  ? 'Choose generic error'
+                  : selectedSkill
                   ? errorSkillCode
                     ? 'Choose error type'
                     : 'Choose quality'
                   : 'Choose action'}
               </p>
-              {selectedSkill ? (
+              {genericErrorSelection ? (
+                <RadialMenu
+                  layout="circle"
+                  center={
+                    <span>
+                      <span className="block text-lg font-bold">
+                        #{playerById.get(playerId)?.number}
+                      </span>
+                      <span className="block max-w-28 truncate text-xs text-slate-300">
+                        {playerById.get(playerId)?.name || 'Player'}
+                      </span>
+                      <span className="mt-1 block text-[10px] text-sky-300">
+                        Generic error
+                      </span>
+                    </span>
+                  }
+                  onBack={() => setGenericErrorSelection(false)}
+                  backLabel="Back to actions"
+                  disabled={busy}
+                  items={GENERIC_ERROR_TYPES.map((type) => ({
+                    label: ERROR_TYPE_SHORT_LABELS[type],
+                    detail: ERROR_TYPE_LABELS[type],
+                    onClick: () => void commitGenericError(type),
+                  }))}
+                />
+              ) : selectedSkill ? (
                 <RadialMenu
                   layout="circle"
                   center={
@@ -498,8 +551,18 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                       onClick: () => {
                         setSelectedSkill(code)
                         setErrorSkillCode(null)
+                        setGenericErrorSelection(false)
                       },
                     })),
+                    {
+                      label: 'ERR',
+                      detail: 'Generic error',
+                      onClick: () => {
+                        setSelectedSkill(null)
+                        setErrorSkillCode(null)
+                        setGenericErrorSelection(true)
+                      },
+                    },
                   ]}
                 />
               )}
@@ -600,7 +663,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                       <span className="text-slate-500">{c.seq}.</span>{' '}
                       <span className="font-medium">{team?.name}</span>
                       {player ? ` #${player.number}` : ''} ·{' '}
-                      {c.skillCode && c.evaluationCode
+                      {c.errorType && !c.skillCode && !c.evaluationCode
+                        ? `Generic error — ${ERROR_TYPE_LABELS[c.errorType]}`
+                        : c.skillCode && c.evaluationCode
                         ? `${c.skillCode}${c.evaluationCode} — ${EVALUATION_LABELS[c.skillCode][c.evaluationCode] ?? ''}${c.errorType ? ` (${ERROR_TYPE_LABELS[c.errorType]})` : ''}`
                         : `Legacy ${c.action ?? ''} ${c.result ?? ''} ${c.outcome ? LEGACY_OUTCOME_LABELS[c.outcome] : ''}${c.rating !== undefined ? ` (${c.rating})` : ''}`}
                     </li>
