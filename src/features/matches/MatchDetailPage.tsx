@@ -57,6 +57,7 @@ function summarizeSet(contacts: Contact[], setId: ID): PlayerSetStats[] {
 interface Props {
   matchId: ID
   onBack: () => void
+  readOnly?: boolean
 }
 
 function finalScore(set: GameSet, rallies: Rally[]): { home: number; away: number } | null {
@@ -68,7 +69,7 @@ function finalScore(set: GameSet, rallies: Rally[]): { home: number; away: numbe
   return { home: last.homeScoreAfter ?? 0, away: last.awayScoreAfter ?? 0 }
 }
 
-export default function MatchDetailPage({ matchId, onBack }: Props) {
+export default function MatchDetailPage({ matchId, onBack, readOnly = false }: Props) {
   const [endSetError, setEndSetError] = useState<string | null>(null)
   const match = useLiveQuery(() => db.matches.get(matchId), [matchId])
   const home = useLiveQuery(
@@ -190,7 +191,7 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
           {match.location ? ` · ${match.location}` : ''} ·{' '}
           {match.status === 'in_progress' ? 'In progress' : 'Completed'}
         </p>
-        {match.status === 'in_progress' && (
+        {!readOnly && match.status === 'in_progress' && (
           <div className="flex shrink-0 flex-wrap gap-2">
             {currentSet && (
               <button
@@ -232,7 +233,15 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
         </div>
       )}
 
-      {currentSet && <LiveTracker match={match} set={currentSet} home={home} away={away} />}
+      {currentSet && (
+        <LiveTracker
+          match={match}
+          set={currentSet}
+          home={home}
+          away={away}
+          readOnly={readOnly}
+        />
+      )}
 
       <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400 mb-2">
         Sets

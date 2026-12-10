@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
+import { publishLocalData, requireEditorAccess } from '../../db/cloud'
 import {
   doesContactEndRally,
   logBlockedAttack,
@@ -206,9 +207,16 @@ interface Props {
   set: GameSet
   home: Team
   away: Team
+  readOnly?: boolean
 }
 
-export default function LiveTracker({ match, set, home, away }: Props) {
+export default function LiveTracker({
+  match,
+  set,
+  home,
+  away,
+  readOnly = false,
+}: Props) {
   const rallies = useLiveQuery(
     () => db.rallies.where('setId').equals(set.id).sortBy('seq'),
     [set.id],
@@ -498,6 +506,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   }
 
   async function saveSetLineups(lineups: [SetLineupDraft, SetLineupDraft]) {
+    requireEditorAccess()
     await db.transaction('rw', db.setLineups, async () => {
       for (const lineup of lineups) {
         const existing = await db.setLineups
@@ -512,9 +521,11 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         await db.setLineups.put(record)
       }
     })
+    await publishLocalData()
   }
 
   async function saveSubstitutions(lineups: [SetLineupDraft, SetLineupDraft]) {
+    requireEditorAccess()
     if (!substitutingTeamId) throw new Error('Choose a team before saving substitutions.')
     if (!rallies || !setContacts || !setLineups || !homePlayers || !awayPlayers) {
       throw new Error('Match data is still loading.')
@@ -566,6 +577,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         throw new Error('The saved lineup was removed before substitutions could be saved.')
       }
     })
+    await publishLocalData()
     setSubstitutingTeamId(undefined)
   }
 
@@ -601,6 +613,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   }
 
   if (!homeSetLineup || !awaySetLineup) {
+    if (readOnly) {
+      return (
+        <p className="mb-4 rounded-lg border border-slate-700 bg-slate-800 p-4 text-sm text-slate-400">
+          The lineup for this set has not been recorded yet.
+        </p>
+      )
+    }
     return (
       <SetLineupModal
         key={set.id}
@@ -649,7 +668,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         <p className="text-center text-xs text-slate-400 mt-1">
           Set {set.number} · to {set.pointsToWin}
         </p>
-        <div className="mt-3 text-center">
+        {!readOnly && <div className="mt-3 text-center">
           {!timeoutSelection ? (
             <button
               type="button"
@@ -694,11 +713,15 @@ export default function LiveTracker({ match, set, home, away }: Props) {
               )}
             </div>
           )}
-        </div>
+        </div>}
       </div>
 
       <div className="grid items-stretch gap-4 lg:grid-cols-2">
-        {!servingTeamId ? (
+        {readOnly ? (
+          <div className="rounded-lg border border-slate-700 bg-slate-800 p-4 text-center text-sm text-slate-400">
+            Read-only match view
+          </div>
+        ) : !servingTeamId ? (
           <div className="rounded-lg border border-slate-700 bg-slate-800 p-4 text-center">
             <p className="mb-3 text-sm text-slate-300">
               Who serves first in set {set.number}?
@@ -1067,7 +1090,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
             middleBlockerServingTeamId={middleBlockerServingTeamId}
             servingTeamId={servingTeamId}
           />
-          <div className="flex flex-wrap justify-end gap-2">
+          {!readOnly && <div className="flex flex-wrap justify-end gap-2">
             {[home, away].map((team) => (
               <button
                 key={team.id}
@@ -1079,7 +1102,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                 Substitute {team.name}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -1230,15 +1253,17 @@ export default function LiveTracker({ match, set, home, away }: Props) {
             </>
           )}
         </div>
-        <button
-          onClick={() => undoLastContact(match.id)}
-          disabled={!hasAnything}
-          className="rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-40"
-        >
-          ↩ Undo
-        </button>
+        {!readOnly && (
+          <button
+            onClick={() => undoLastContact(match.id)}
+            disabled={!hasAnything}
+            className="rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+          >
+            ↩ Undo
+          </button>
+        )}
       </div>
-      {substitutingTeamId && (
+      {!readOnly && substitutingTeamId && (
         <SetLineupModal
           key={`${set.id}-${substitutingTeamId}-substitution`}
           mode="substitution"

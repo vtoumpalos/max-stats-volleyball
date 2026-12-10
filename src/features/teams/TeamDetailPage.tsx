@@ -16,9 +16,10 @@ const POSITIONS: { value: Position; label: string }[] = [
 interface Props {
   teamId: ID
   onBack: () => void
+  readOnly?: boolean
 }
 
-export default function TeamDetailPage({ teamId, onBack }: Props) {
+export default function TeamDetailPage({ teamId, onBack, readOnly = false }: Props) {
   const team = useLiveQuery(() => db.teams.get(teamId), [teamId])
   const players = useLiveQuery(
     () => db.players.where('teamId').equals(teamId).sortBy('number'),
@@ -56,7 +57,7 @@ export default function TeamDetailPage({ teamId, onBack }: Props) {
         {players.length === 1 ? '' : 's'}
       </p>
 
-      <form onSubmit={handleAdd} className="flex flex-wrap gap-2 mb-2">
+      {!readOnly && <form onSubmit={handleAdd} className="flex flex-wrap gap-2 mb-2">
         <input
           value={number}
           onChange={(e) => setNumber(e.target.value)}
@@ -91,7 +92,7 @@ export default function TeamDetailPage({ teamId, onBack }: Props) {
         >
           Add
         </button>
-      </form>
+      </form>}
       {numberTaken && (
         <p className="text-sm text-amber-400 mb-4">Number {parsedNumber} is already taken.</p>
       )}
@@ -103,7 +104,12 @@ export default function TeamDetailPage({ teamId, onBack }: Props) {
       ) : (
         <ul className="mt-4 space-y-2">
           {players.map((player) => (
-            <PlayerRow key={player.id} player={player} takenNumbers={takenNumbers} />
+            <PlayerRow
+              key={player.id}
+              player={player}
+              takenNumbers={takenNumbers}
+              readOnly={readOnly}
+            />
           ))}
         </ul>
       )}
@@ -111,7 +117,15 @@ export default function TeamDetailPage({ teamId, onBack }: Props) {
   )
 }
 
-function PlayerRow({ player, takenNumbers }: { player: Player; takenNumbers: Set<number> }) {
+function PlayerRow({
+  player,
+  takenNumbers,
+  readOnly,
+}: {
+  player: Player
+  takenNumbers: Set<number>
+  readOnly: boolean
+}) {
   const [editing, setEditing] = useState(false)
   const [number, setNumber] = useState(String(player.number))
   const [name, setName] = useState(player.name ?? '')
@@ -147,7 +161,7 @@ function PlayerRow({ player, takenNumbers }: { player: Player; takenNumbers: Set
 
   const positionLabel = POSITIONS.find((p) => p.value === player.position)?.label
 
-  if (editing) {
+  if (editing && !readOnly) {
     return (
       <li className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-2">
         <form onSubmit={handleSave} className="flex flex-wrap items-center gap-2">
@@ -215,21 +229,25 @@ function PlayerRow({ player, takenNumbers }: { player: Player; takenNumbers: Set
           </span>
         )}
       </span>
-      <label className="flex items-center gap-1.5 text-xs text-slate-400 select-none">
-        <input
-          type="checkbox"
-          checked={player.active}
-          onChange={(e) => updatePlayer(player.id, { active: e.target.checked })}
-          className="size-3.5 accent-sky-500"
-        />
-        Active
-      </label>
-      <button onClick={startEdit} className="text-sm text-slate-400 hover:text-slate-200">
-        Edit
-      </button>
-      <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
-        Delete
-      </button>
+      {!readOnly && (
+        <>
+          <label className="flex items-center gap-1.5 text-xs text-slate-400 select-none">
+            <input
+              type="checkbox"
+              checked={player.active}
+              onChange={(e) => updatePlayer(player.id, { active: e.target.checked })}
+              className="size-3.5 accent-sky-500"
+            />
+            Active
+          </label>
+          <button onClick={startEdit} className="text-sm text-slate-400 hover:text-slate-200">
+            Edit
+          </button>
+          <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
+            Delete
+          </button>
+        </>
+      )}
     </li>
   )
 }

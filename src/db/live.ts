@@ -1,4 +1,5 @@
 import { db } from './db'
+import { publishLocalData, requireEditorAccess } from './cloud'
 import type {
   ErrorType,
   EvaluationCode,
@@ -114,6 +115,7 @@ function lastCompleted(rallies: Rally[]): Rally | undefined {
  * completes the match once a team has the needed set wins.
  */
 async function logContacts(inputs: LogContactInput[]): Promise<void> {
+  requireEditorAccess()
   const firstInput = inputs[0]
   const lastInput = inputs[inputs.length - 1]
   if (!firstInput || !lastInput) return
@@ -147,6 +149,7 @@ async function logContacts(inputs: LogContactInput[]): Promise<void> {
         evaluationCode: input.evaluationCode,
         errorType: input.errorType,
       })
+      await publishLocalData()
     }
 
     const winnerTeamId = rallyWinner(lastInput)
@@ -229,6 +232,7 @@ export async function logBlockedAttack(input: LogBlockedAttackInput): Promise<vo
  * any newer empty set is removed.
  */
 export async function undoLastContact(matchId: ID): Promise<void> {
+  requireEditorAccess()
   await db.transaction(
     'rw',
     db.matches,
@@ -275,11 +279,13 @@ export async function undoLastContact(matchId: ID): Promise<void> {
       }
     },
   )
+  await publishLocalData()
 }
 
 export async function logTimeout(
   input: Pick<TimeoutEvent, 'matchId' | 'setId' | 'teamId'>,
 ): Promise<void> {
+  requireEditorAccess()
   await db.transaction('rw', db.matches, db.sets, db.rallies, db.timeouts, async () => {
     const match = await db.matches.get(input.matchId)
     const set = await db.sets.get(input.setId)
@@ -305,9 +311,11 @@ export async function logTimeout(
       recordedAt: Date.now(),
     })
   })
+  await publishLocalData()
 }
 
 export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
+  requireEditorAccess()
   await db.transaction(
     'rw',
     db.matches,
@@ -372,6 +380,7 @@ export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
       })
     },
   )
+  await publishLocalData()
 }
 
 /**
@@ -380,6 +389,7 @@ export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
  * score, and only a completely empty in-progress set is removed.
  */
 export async function endMatchNow(matchId: ID): Promise<void> {
+  requireEditorAccess()
   await db.transaction(
     'rw',
     db.matches,
@@ -403,4 +413,5 @@ export async function endMatchNow(matchId: ID): Promise<void> {
       await db.matches.update(matchId, { status: 'completed' })
     },
   )
+  await publishLocalData()
 }

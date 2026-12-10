@@ -6,9 +6,10 @@ import type { ID, Team } from '../../db/types'
 
 interface Props {
   onOpenTeam: (teamId: ID) => void
+  readOnly?: boolean
 }
 
-export default function TeamsPage({ onOpenTeam }: Props) {
+export default function TeamsPage({ onOpenTeam, readOnly = false }: Props) {
   const teams = useLiveQuery(() => db.teams.orderBy('name').toArray())
   const playerCounts = useLiveQuery(async () => {
     const players = await db.players.toArray()
@@ -37,7 +38,7 @@ export default function TeamsPage({ onOpenTeam }: Props) {
     <div className="mx-auto max-w-2xl px-4 py-6">
       <h2 className="text-2xl font-bold mb-4">Teams</h2>
 
-      <form onSubmit={handleAdd} className="flex flex-wrap gap-2 mb-8">
+      {!readOnly && <form onSubmit={handleAdd} className="flex flex-wrap gap-2 mb-8">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -60,7 +61,7 @@ export default function TeamsPage({ onOpenTeam }: Props) {
         >
           Add team
         </button>
-      </form>
+      </form>}
 
       <TeamSection
         title="My teams"
@@ -68,6 +69,7 @@ export default function TeamsPage({ onOpenTeam }: Props) {
         playerCounts={playerCounts ?? {}}
         onOpenTeam={onOpenTeam}
         emptyHint="Add your own team with the “My team” box checked."
+        readOnly={readOnly}
       />
       <TeamSection
         title="Opponents"
@@ -75,6 +77,7 @@ export default function TeamsPage({ onOpenTeam }: Props) {
         playerCounts={playerCounts ?? {}}
         onOpenTeam={onOpenTeam}
         emptyHint="Opponent teams you track will show up here."
+        readOnly={readOnly}
       />
     </div>
   )
@@ -86,9 +89,17 @@ interface SectionProps {
   playerCounts: Record<ID, number>
   onOpenTeam: (teamId: ID) => void
   emptyHint: string
+  readOnly: boolean
 }
 
-function TeamSection({ title, teams, playerCounts, onOpenTeam, emptyHint }: SectionProps) {
+function TeamSection({
+  title,
+  teams,
+  playerCounts,
+  onOpenTeam,
+  emptyHint,
+  readOnly,
+}: SectionProps) {
   return (
     <section className="mb-8">
       <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-400 mb-2">
@@ -104,6 +115,7 @@ function TeamSection({ title, teams, playerCounts, onOpenTeam, emptyHint }: Sect
               team={team}
               playerCount={playerCounts[team.id] ?? 0}
               onOpen={() => onOpenTeam(team.id)}
+              readOnly={readOnly}
             />
           ))}
         </ul>
@@ -116,10 +128,12 @@ function TeamRow({
   team,
   playerCount,
   onOpen,
+  readOnly,
 }: {
   team: Team
   playerCount: number
   onOpen: () => void
+  readOnly: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(team.name)
@@ -138,7 +152,7 @@ function TeamRow({
 
   return (
     <li className="flex items-center gap-2 rounded-lg bg-slate-800 border border-slate-700 px-3 py-2">
-      {editing ? (
+      {editing && !readOnly ? (
         <form onSubmit={handleRename} className="flex flex-1 gap-2">
           <input
             autoFocus
@@ -168,15 +182,19 @@ function TeamRow({
               {playerCount} player{playerCount === 1 ? '' : 's'}
             </span>
           </button>
-          <button
-            onClick={() => setEditing(true)}
-            className="text-sm text-slate-400 hover:text-slate-200"
-          >
-            Rename
-          </button>
-          <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
-            Delete
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                onClick={() => setEditing(true)}
+                className="text-sm text-slate-400 hover:text-slate-200"
+              >
+                Rename
+              </button>
+              <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
+                Delete
+              </button>
+            </>
+          )}
         </>
       )}
     </li>

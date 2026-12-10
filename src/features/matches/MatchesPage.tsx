@@ -7,9 +7,10 @@ import type { ID, Match, Team } from '../../db/types'
 
 interface Props {
   onOpenMatch: (matchId: ID) => void
+  readOnly?: boolean
 }
 
-export default function MatchesPage({ onOpenMatch }: Props) {
+export default function MatchesPage({ onOpenMatch, readOnly = false }: Props) {
   const teams = useLiveQuery(() => db.teams.orderBy('name').toArray())
   const matches = useLiveQuery(() => db.matches.orderBy('date').reverse().toArray())
 
@@ -39,7 +40,7 @@ export default function MatchesPage({ onOpenMatch }: Props) {
     <div className="mx-auto max-w-2xl px-4 py-6">
       <h2 className="text-2xl font-bold mb-4">Matches</h2>
 
-      {teams.length < 2 ? (
+      {readOnly ? null : teams.length < 2 ? (
         <p className="text-sm text-slate-500 mb-8">
           You need at least two teams (yours and an opponent) before starting a match. Add them
           on the Teams tab.
@@ -114,6 +115,7 @@ export default function MatchesPage({ onOpenMatch }: Props) {
               home={teamById.get(match.homeTeamId)}
               away={teamById.get(match.awayTeamId)}
               onOpen={() => onOpenMatch(match.id)}
+              readOnly={readOnly}
             />
           ))}
         </ul>
@@ -156,11 +158,13 @@ function MatchRow({
   home,
   away,
   onOpen,
+  readOnly,
 }: {
   match: Match
   home?: Team
   away?: Team
   onOpen: () => void
+  readOnly: boolean
 }) {
   async function handleDelete() {
     if (confirm('Delete this match and all of its recorded stats?')) {
@@ -194,14 +198,16 @@ function MatchRow({
       >
         {match.status === 'in_progress' ? 'Live' : 'Final'}
       </span>
-      {match.status === 'in_progress' && (
+      {!readOnly && match.status === 'in_progress' && (
         <button onClick={handleEnd} className="text-sm text-amber-400 hover:text-amber-300">
           End
         </button>
       )}
-      <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
-        Delete
-      </button>
+      {!readOnly && (
+        <button onClick={handleDelete} className="text-sm text-red-400 hover:text-red-300">
+          Delete
+        </button>
+      )}
     </li>
   )
 }
