@@ -9,6 +9,7 @@ import type {
   SetLineup,
   SkillCode,
   Team,
+  TimeoutEvent,
 } from './types'
 
 const STORES = {
@@ -20,6 +21,7 @@ const STORES = {
   contacts: 'id, matchId, rallyId, playerId, [rallyId+seq]',
 }
 const SET_LINEUP_STORE = 'id, setId, teamId, &[setId+teamId]'
+const TIMEOUT_STORE = 'id, matchId, setId, teamId, recordedAt'
 
 const LEGACY_RESULT_CODES: Record<
   string,
@@ -55,6 +57,7 @@ class VolleyDB extends Dexie {
   setLineups!: Table<SetLineup, string>
   rallies!: Table<Rally, string>
   contacts!: Table<Contact, string>
+  timeouts!: Table<TimeoutEvent, string>
 
   constructor() {
     super('max-stats-volleyball')
@@ -71,6 +74,11 @@ class VolleyDB extends Dexie {
         })
       })
     this.version(3).stores({ ...STORES, setLineups: SET_LINEUP_STORE })
+    this.version(4).stores({
+      ...STORES,
+      setLineups: SET_LINEUP_STORE,
+      timeouts: TIMEOUT_STORE,
+    })
   }
 }
 

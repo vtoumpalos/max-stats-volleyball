@@ -8,6 +8,7 @@ import type {
   Match,
   Rally,
   SkillCode,
+  TimeoutEvent,
 } from './types'
 
 interface ContactInputBase {
@@ -276,6 +277,36 @@ export async function undoLastContact(matchId: ID): Promise<void> {
   )
 }
 
+export async function logTimeout(
+  input: Pick<TimeoutEvent, 'matchId' | 'setId' | 'teamId'>,
+): Promise<void> {
+  await db.transaction('rw', db.matches, db.sets, db.rallies, db.timeouts, async () => {
+    const match = await db.matches.get(input.matchId)
+    const set = await db.sets.get(input.setId)
+    if (!match || match.status !== 'in_progress') {
+      throw new Error('This match is not in progress.')
+    }
+    if (!set || set.matchId !== match.id || set.status !== 'in_progress') {
+      throw new Error('This set is not in progress.')
+    }
+    if (input.teamId !== match.homeTeamId && input.teamId !== match.awayTeamId) {
+      throw new Error('The timeout team does not belong to this match.')
+    }
+
+    const rallies = await db.rallies.where('setId').equals(set.id).sortBy('seq')
+    const score = lastCompleted(rallies)
+    await db.timeouts.add({
+      id: crypto.randomUUID(),
+      matchId: match.id,
+      setId: set.id,
+      teamId: input.teamId,
+      homeScore: score?.homeScoreAfter ?? 0,
+      awayScore: score?.awayScoreAfter ?? 0,
+      recordedAt: Date.now(),
+    })
+  })
+}
+
 export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
   await db.transaction(
     'rw',
@@ -349,18 +380,27 @@ export async function endSetNow(matchId: ID, setId: ID): Promise<void> {
  * score, and only a completely empty in-progress set is removed.
  */
 export async function endMatchNow(matchId: ID): Promise<void> {
-  await db.transaction('rw', db.matches, db.sets, db.setLineups, db.rallies, async () => {
-    const sets = await db.sets.where('matchId').equals(matchId).toArray()
-    for (const s of sets) {
-      if (s.status !== 'in_progress') continue
-      const rallyCount = await db.rallies.where('setId').equals(s.id).count()
-      if (rallyCount === 0) {
-        await db.setLineups.where('setId').equals(s.id).delete()
-        await db.sets.delete(s.id)
-      } else {
-        await db.sets.update(s.id, { status: 'completed' })
+  await db.transaction(
+    'rw',
+    db.matches,
+    db.sets,
+    db.setLineups,
+    db.rallies,
+    db.timeouts,
+    async () => {
+      const sets = await db.sets.where('matchId').equals(matchId).toArray()
+      for (const s of sets) {
+        if (s.status !== 'in_progress') continue
+        const rallyCount = await db.rallies.where('setId').equals(s.id).count()
+        const timeoutCount = await db.timeouts.where('setId').equals(s.id).count()
+        if (rallyCount === 0 && timeoutCount === 0) {
+          await db.setLineups.where('setId').equals(s.id).delete()
+          await db.sets.delete(s.id)
+        } else {
+          await db.sets.update(s.id, { status: 'completed' })
+        }
       }
-    }
-    await db.matches.update(matchId, { status: 'completed' })
-  })
+      await db.matches.update(matchId, { status: 'completed' })
+    },
+  )
 }

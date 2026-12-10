@@ -37,6 +37,16 @@ export interface GameSet {
   status: 'in_progress' | 'completed'
 }
 
+export interface TimeoutEvent {
+  id: ID
+  matchId: ID
+  setId: ID
+  teamId: ID
+  homeScore: number
+  awayScore: number
+  recordedAt: number
+}
+
 export interface SetLineup {
   id: ID
   setId: ID

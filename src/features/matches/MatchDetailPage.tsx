@@ -91,6 +91,10 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
     () => db.contacts.where('matchId').equals(matchId).toArray(),
     [matchId],
   )
+  const timeouts = useLiveQuery(
+    () => db.timeouts.where('matchId').equals(matchId).sortBy('recordedAt'),
+    [matchId],
+  )
   const players = useLiveQuery(
     () => (match
       ? db.players.where('teamId').anyOf([match.homeTeamId, match.awayTeamId]).toArray()
@@ -98,7 +102,9 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
     [match?.homeTeamId, match?.awayTeamId],
   )
 
-  if (!match || !sets || !rallies || !contacts || !players || !home || !away) return null
+  if (!match || !sets || !rallies || !contacts || !timeouts || !players || !home || !away) {
+    return null
+  }
 
   const activeMatch = match
   const matchRallies = rallies
@@ -236,7 +242,35 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
           const score = finalScore(set, rallies)
           const completedRallies = matchRallies
             .filter((rally) => rally.setId === set.id && rally.winnerTeamId)
-            .sort((a, b) => b.seq - a.seq)
+            .sort((a, b) => a.seq - b.seq)
+          const setTimeouts = timeouts.filter((timeout) => timeout.setId === set.id)
+          const setHistoryActions = [
+            ...completedRallies.map((rally) => ({
+              type: 'point' as const,
+              rally,
+              homeScore: rally.homeScoreAfter ?? 0,
+              awayScore: rally.awayScoreAfter ?? 0,
+            })),
+            ...setTimeouts.map((timeout) => ({
+              type: 'timeout' as const,
+              timeout,
+              homeScore: timeout.homeScore,
+              awayScore: timeout.awayScore,
+            })),
+          ]
+            .sort((a, b) => {
+              const scoreDifference =
+                a.homeScore + a.awayScore - (b.homeScore + b.awayScore)
+              if (scoreDifference !== 0) return scoreDifference
+              if (a.type === 'timeout' && b.type === 'timeout') {
+                return a.timeout.recordedAt - b.timeout.recordedAt
+              }
+              if (a.type !== b.type) return a.type === 'point' ? -1 : 1
+              return a.type === 'point' && b.type === 'point'
+                ? a.rally.seq - b.rally.seq
+                : 0
+            })
+            .reverse()
           return (
             <li
               key={set.id}
@@ -262,15 +296,32 @@ export default function MatchDetailPage({ matchId, onBack }: Props) {
               </div>
               <details className="mt-2 border-t border-slate-700 pt-2">
                 <summary className="cursor-pointer text-sm text-sky-300">
-                  Completed point actions ({completedRallies.length})
+                  Set history ({completedRallies.length} points · {setTimeouts.length} timeouts)
                 </summary>
-                {completedRallies.length === 0 ? (
+                {setHistoryActions.length === 0 ? (
                   <p className="mt-2 text-sm text-slate-500">
-                    No completed point actions yet.
+                    No set actions recorded yet.
                   </p>
                 ) : (
                   <ol className="mt-2 space-y-3">
-                    {completedRallies.map((rally) => {
+                    {setHistoryActions.map((action) => {
+                      if (action.type === 'timeout') {
+                        return (
+                          <li
+                            key={`timeout:${action.timeout.id}`}
+                            className="rounded-md border border-amber-900/60 bg-amber-950/20 p-2 text-sm"
+                          >
+                            <span className="font-medium text-amber-200">Timeout</span>
+                            {' · '}
+                            {teamById.get(action.timeout.teamId)?.name ?? 'Unknown team'} at{' '}
+                            <span className="font-mono tabular-nums">
+                              {action.timeout.homeScore}–{action.timeout.awayScore}
+                            </span>
+                          </li>
+                        )
+                      }
+
+                      const { rally } = action
                       const rallyContacts = contactsByRally.get(rally.id) ?? []
                       const winnerName = rally.winnerTeamId
                         ? teamById.get(rally.winnerTeamId)?.name ?? 'Unknown team'

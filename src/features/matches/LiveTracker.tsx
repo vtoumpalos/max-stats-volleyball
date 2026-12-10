@@ -5,6 +5,7 @@ import {
   doesContactEndRally,
   logBlockedAttack,
   logContact,
+  logTimeout,
   shouldSwitchTeamSide,
   undoLastContact,
 } from '../../db/live'
@@ -257,6 +258,9 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [attackErrorSelection, setAttackErrorSelection] =
     useState<AttackErrorSelection>(null)
   const [genericErrorSelection, setGenericErrorSelection] = useState(false)
+  const [timeoutSelection, setTimeoutSelection] = useState(false)
+  const [timeoutBusy, setTimeoutBusy] = useState(false)
+  const [timeoutError, setTimeoutError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const handledPointRef = useRef<string | null>(null)
 
@@ -480,6 +484,19 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     }
   }
 
+  async function recordTimeout(teamId: ID) {
+    setTimeoutBusy(true)
+    setTimeoutError(null)
+    try {
+      await logTimeout({ matchId: match.id, setId: set.id, teamId })
+      setTimeoutSelection(false)
+    } catch (error) {
+      setTimeoutError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTimeoutBusy(false)
+    }
+  }
+
   async function saveSetLineups(lineups: [SetLineupDraft, SetLineupDraft]) {
     await db.transaction('rw', db.setLineups, async () => {
       for (const lineup of lineups) {
@@ -632,6 +649,52 @@ export default function LiveTracker({ match, set, home, away }: Props) {
         <p className="text-center text-xs text-slate-400 mt-1">
           Set {set.number} · to {set.pointsToWin}
         </p>
+        <div className="mt-3 text-center">
+          {!timeoutSelection ? (
+            <button
+              type="button"
+              onClick={() => {
+                setTimeoutError(null)
+                setTimeoutSelection(true)
+              }}
+              className="rounded-lg border border-amber-700 px-3 py-1.5 text-sm font-semibold text-amber-200 hover:bg-amber-950/50"
+            >
+              Timeout
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-sm text-slate-300">
+                Which team called timeout at {homeScore}–{awayScore}?
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {[home, away].map((team) => (
+                  <button
+                    key={team.id}
+                    type="button"
+                    disabled={timeoutBusy}
+                    onClick={() => void recordTimeout(team.id)}
+                    className="rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+                  >
+                    {team.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={timeoutBusy}
+                  onClick={() => setTimeoutSelection(false)}
+                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+              {timeoutError && (
+                <p role="alert" className="text-sm text-rose-300">
+                  {timeoutError}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid items-stretch gap-4 lg:grid-cols-2">
