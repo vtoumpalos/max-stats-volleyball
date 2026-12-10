@@ -32,6 +32,16 @@ export type LogContactInput = ContactInputBase &
       }
   )
 
+export interface LogBlockedAttackInput {
+  match: Match
+  set: GameSet
+  servingTeamId: ID
+  attackingTeamId: ID
+  attackerId: ID
+  blockingTeamId: ID
+  blockerId: ID
+}
+
 export function shouldSwitchTeamSide(
   skillCode: SkillCode,
   evaluationCode: EvaluationCode,
@@ -98,12 +108,15 @@ function lastCompleted(rallies: Rally[]): Rally | undefined {
 }
 
 /**
- * Records one contact. If the result ends the rally, it also
+ * Records one or more contacts. If the last result ends the rally, it also
  * updates the score, completes the set when won, opens the next set, and
  * completes the match once a team has the needed set wins.
  */
-export async function logContact(input: LogContactInput): Promise<void> {
-  const { match, set } = input
+async function logContacts(inputs: LogContactInput[]): Promise<void> {
+  const firstInput = inputs[0]
+  const lastInput = inputs[inputs.length - 1]
+  if (!firstInput || !lastInput) return
+  const { match, set } = firstInput
   await db.transaction('rw', db.matches, db.sets, db.rallies, db.contacts, async () => {
     const rallies = await db.rallies.where('setId').equals(set.id).sortBy('seq')
     const last = rallies[rallies.length - 1]
@@ -114,26 +127,28 @@ export async function logContact(input: LogContactInput): Promise<void> {
         matchId: match.id,
         setId: set.id,
         seq: (last?.seq ?? 0) + 1,
-        servingTeamId: input.servingTeamId,
+        servingTeamId: firstInput.servingTeamId,
       }
       await db.rallies.add(rally)
     }
 
     const contactCount = await db.contacts.where('rallyId').equals(rally.id).count()
-    await db.contacts.add({
-      id: crypto.randomUUID(),
-      matchId: match.id,
-      setId: set.id,
-      rallyId: rally.id,
-      seq: contactCount + 1,
-      teamId: input.teamId,
-      playerId: input.playerId,
-      skillCode: input.skillCode,
-      evaluationCode: input.evaluationCode,
-      errorType: input.errorType,
-    })
+    for (const [index, input] of inputs.entries()) {
+      await db.contacts.add({
+        id: crypto.randomUUID(),
+        matchId: match.id,
+        setId: set.id,
+        rallyId: rally.id,
+        seq: contactCount + index + 1,
+        teamId: input.teamId,
+        playerId: input.playerId,
+        skillCode: input.skillCode,
+        evaluationCode: input.evaluationCode,
+        errorType: input.errorType,
+      })
+    }
 
-    const winnerTeamId = rallyWinner(input)
+    const winnerTeamId = rallyWinner(lastInput)
     if (!winnerTeamId) return
 
     const prev = lastCompleted(rallies.filter((r) => r.id !== rally.id))
@@ -178,6 +193,33 @@ export async function logContact(input: LogContactInput): Promise<void> {
       })
     }
   })
+}
+
+export async function logContact(input: LogContactInput): Promise<void> {
+  await logContacts([input])
+}
+
+export async function logBlockedAttack(input: LogBlockedAttackInput): Promise<void> {
+  await logContacts([
+    {
+      match: input.match,
+      set: input.set,
+      servingTeamId: input.servingTeamId,
+      teamId: input.attackingTeamId,
+      playerId: input.attackerId,
+      skillCode: 'A',
+      evaluationCode: '!',
+    },
+    {
+      match: input.match,
+      set: input.set,
+      servingTeamId: input.servingTeamId,
+      teamId: input.blockingTeamId,
+      playerId: input.blockerId,
+      skillCode: 'B',
+      evaluationCode: '#',
+    },
+  ])
 }
 
 /**

@@ -64,6 +64,8 @@ export type ErrorType =
   | 'violation'
   | 'bad_contact'
   | 'foot_fault'
+  | 'attack_out'
+  | 'attack_into_net'
 export type GenericErrorType = 'net_touch' | 'violation' | 'foot_fault'
 export type Outcome = 'point' | 'continue' | 'error'
 
@@ -171,6 +173,8 @@ export const ERROR_TYPE_LABELS: Record<ErrorType, string> = {
   violation: 'Violation / overreach',
   bad_contact: 'Bad contact',
   foot_fault: 'Foot fault',
+  attack_out: 'Attack out',
+  attack_into_net: 'Attack into the net',
 }
 
 export const LEGACY_OUTCOME_LABELS: Record<Outcome, string> = {

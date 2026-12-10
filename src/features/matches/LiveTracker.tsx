@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
 import {
   doesContactEndRally,
+  logBlockedAttack,
   logContact,
   shouldSwitchTeamSide,
   undoLastContact,
@@ -30,6 +31,7 @@ import type {
 import SetLineupModal, { type SetLineupDraft } from './SetLineupModal'
 
 const SKILLS: SkillCode[] = ['S', 'R', 'E', 'A', 'B', 'D', 'F']
+const CONTACT_SKILLS: SkillCode[] = SKILLS.filter((skillCode) => skillCode !== 'B')
 const EVALUATIONS: Record<Exclude<SkillCode, 'E'>, EvaluationCode[]> = {
   S: ['/', '-', '+', '#', '!'],
   R: ['/', '-', '+', '#', '!'],
@@ -61,7 +63,10 @@ const ERROR_TYPE_SHORT_LABELS: Record<ErrorType, string> = {
   violation: 'V',
   bad_contact: 'BC',
   foot_fault: 'FF',
+  attack_out: 'OUT',
+  attack_into_net: 'NET',
 }
+type AttackErrorSelection = 'outcomes' | 'blockers' | 'touch' | null
 
 type StatisticsSkill = SkillCode
 type StatisticsTab = StatisticsSkill | 'generic-errors'
@@ -86,7 +91,9 @@ function summarizeSkillContacts(
     if (
       tab === 'generic-errors'
         ? !isGenericError
-        : contact.skillCode !== tab || !contact.evaluationCode
+        : contact.skillCode !== tab ||
+          !contact.evaluationCode ||
+          (tab === 'B' && contact.evaluationCode !== '#')
     ) {
       continue
     }
@@ -104,7 +111,8 @@ function summarizeSkillContacts(
     }
 
     stats.attempts++
-    if (tab === 'generic-errors' || contact.evaluationCode === '/') stats.errors++
+    if (tab === 'B') stats.points++
+    else if (tab === 'generic-errors' || contact.evaluationCode === '/') stats.errors++
     else if (contact.evaluationCode === '#') stats.points++
   }
 
@@ -246,6 +254,8 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   const [playerId, setPlayerId] = useState<ID | undefined>()
   const [selectedSkill, setSelectedSkill] = useState<SkillCode | null>(null)
   const [errorSkillCode, setErrorSkillCode] = useState<SkillCode | null>(null)
+  const [attackErrorSelection, setAttackErrorSelection] =
+    useState<AttackErrorSelection>(null)
   const [genericErrorSelection, setGenericErrorSelection] = useState(false)
   const [busy, setBusy] = useState(false)
   const handledPointRef = useRef<string | null>(null)
@@ -289,6 +299,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     )
     setSelectedSkill(null)
     setErrorSkillCode(null)
+    setAttackErrorSelection(null)
     setGenericErrorSelection(false)
   }, [
     awayPlayers,
@@ -310,6 +321,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     setTeamSide(teamId === match.homeTeamId ? 'home' : 'away')
     setSelectedSkill(null)
     setErrorSkillCode(null)
+    setAttackErrorSelection(null)
     setGenericErrorSelection(false)
     setPlayerId(
       playerAtPositionOne(
@@ -364,6 +376,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     skillCode: SkillCode,
     evaluationCode: EvaluationCode,
     selectedErrorType?: ErrorType,
+    nextTeamSide?: 'home' | 'away',
   ) {
     if (!servingTeamId || busy) return
     setBusy(true)
@@ -380,11 +393,14 @@ export default function LiveTracker({ match, set, home, away }: Props) {
       })
       if (!doesContactEndRally(skillCode, evaluationCode)) {
         setPlayerId(undefined)
-        if (shouldSwitchTeamSide(skillCode, evaluationCode)) {
+        if (nextTeamSide) {
+          setTeamSide(nextTeamSide)
+        } else if (shouldSwitchTeamSide(skillCode, evaluationCode)) {
           setTeamSide((s) => (s === 'home' ? 'away' : 'home'))
         }
         setSelectedSkill(null)
         setErrorSkillCode(null)
+        setAttackErrorSelection(null)
       }
     } finally {
       setBusy(false)
@@ -392,8 +408,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   }
 
   function chooseEvaluation(skillCode: SkillCode, evaluationCode: EvaluationCode) {
+    if (skillCode === 'A' && evaluationCode === '!') {
+      setAttackErrorSelection('touch')
+      return
+    }
     if (evaluationCode === '/') {
       setErrorSkillCode(skillCode)
+      if (skillCode === 'A') setAttackErrorSelection('outcomes')
       return
     }
     void commit(skillCode, evaluationCode)
@@ -402,6 +423,43 @@ export default function LiveTracker({ match, set, home, away }: Props) {
   function chooseErrorType(type: ErrorType) {
     if (!errorSkillCode) return
     void commit(errorSkillCode, '/', type)
+  }
+
+  function chooseAttackError(type: ErrorType | 'blocked') {
+    if (type === 'blocked') {
+      setAttackErrorSelection('blockers')
+      return
+    }
+    void commit('A', '/', type)
+  }
+
+  function chooseBlockTouch(ballOnOppositeCourt: boolean) {
+    const nextTeamSide = ballOnOppositeCourt
+      ? teamSide === 'home'
+        ? 'away'
+        : 'home'
+      : teamSide
+    void commit('A', '!', undefined, nextTeamSide)
+  }
+
+  async function commitBlockedAttack(blockerId: ID) {
+    if (!servingTeamId || !playerId || busy) return
+    const attackingTeamId = teamSide === 'home' ? home.id : away.id
+    const blockingTeamId = teamSide === 'home' ? away.id : home.id
+    setBusy(true)
+    try {
+      await logBlockedAttack({
+        match,
+        set,
+        servingTeamId,
+        attackingTeamId,
+        attackerId: playerId,
+        blockingTeamId,
+        blockerId,
+      })
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function commitGenericError(type: GenericErrorType) {
@@ -500,7 +558,11 @@ export default function LiveTracker({ match, set, home, away }: Props) {
     }
     const roster = teamId === home.id ? homePlayers : awayPlayers
     const lineup = setLineups.find((entry) => entry.teamId === teamId)
-    if (!lineup) throw new Error(`The saved lineup for ${team.name} could not be found.`)
+    if (!lineup) {
+      throw new Error(
+        `The saved lineup for ${teamById.get(teamId)?.name ?? teamId} could not be found.`,
+      )
+    }
     const middleBlockers = activeMiddleBlockerPair(roster, setContacts, teamId)
     const rotatedPlayers = rotateLineup(
       lineupFromSetLineup(roster, lineup, middleBlockers),
@@ -535,6 +597,15 @@ export default function LiveTracker({ match, set, home, away }: Props) {
       />
     )
   }
+
+  const blockingTeamId = teamSide === 'home' ? away.id : home.id
+  const blockingRoster = teamSide === 'home' ? awayPlayers : homePlayers
+  const frontRowBlockers = currentRotationPlayerIds(blockingTeamId)
+    .slice(1, 4)
+    .flatMap((id) => {
+      const player = id ? blockingRoster.find((entry) => entry.id === id) : undefined
+      return player ? [player] : []
+    })
 
   const hasAnything = rallies.length > 0 || contacts.length > 0
   const setActionStats = summarizeSkillContacts(
@@ -596,6 +667,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
+                  setAttackErrorSelection(null)
                   setGenericErrorSelection(false)
                 }}
                 className={`flex-1 rounded-md px-3 py-2 text-sm font-semibold ${
@@ -621,6 +693,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   setPlayerId(undefined)
                   setSelectedSkill(null)
                   setErrorSkillCode(null)
+                  setAttackErrorSelection(null)
                   setGenericErrorSelection(false)
                 }}
               >
@@ -634,6 +707,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                     setPlayerId(p.id)
                     setSelectedSkill(null)
                     setErrorSkillCode(null)
+                    setAttackErrorSelection(null)
                     setGenericErrorSelection(false)
                   }}
                 >
@@ -650,7 +724,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                 {genericErrorSelection
                   ? 'Choose generic error'
                   : selectedSkill
-                  ? errorSkillCode
+                  ? attackErrorSelection === 'blockers'
+                    ? 'Choose blocker'
+                    : attackErrorSelection === 'outcomes'
+                    ? 'Choose attack outcome'
+                    : attackErrorSelection === 'touch'
+                    ? 'Choose block-touch result'
+                    : errorSkillCode
                     ? 'Choose error type'
                     : 'Choose quality'
                   : 'Choose action'}
@@ -685,27 +765,111 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   layout="circle"
                   center={
                     <span>
-                      <span className="block text-lg font-bold">
-                        #{playerById.get(playerId)?.number}
-                      </span>
-                      <span className="block max-w-28 truncate text-xs text-slate-300">
-                        {playerById.get(playerId)?.name || 'Player'}
-                      </span>
-                      <span className="mt-1 block text-[10px] text-sky-300">
-                        {errorSkillCode
-                          ? `${selectedSkill} · Choose error`
-                          : `${selectedSkill} · ${SKILL_LABELS[selectedSkill]}`}
-                      </span>
+                      {attackErrorSelection === 'blockers' ? (
+                        <>
+                          <span className="block text-lg font-bold">Blocked</span>
+                          <span className="mt-1 block text-[10px] text-sky-300">
+                            Opposing front row
+                          </span>
+                        </>
+                      ) : attackErrorSelection === 'touch' ? (
+                        <>
+                          <span className="block text-lg font-bold">Block touch</span>
+                          <span className="mt-1 block text-[10px] text-sky-300">
+                            Where did the ball go?
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="block text-lg font-bold">
+                            #{playerById.get(playerId)?.number}
+                          </span>
+                          <span className="block max-w-28 truncate text-xs text-slate-300">
+                            {playerById.get(playerId)?.name || 'Player'}
+                          </span>
+                          <span className="mt-1 block text-[10px] text-sky-300">
+                            {attackErrorSelection
+                              ? 'Attack error'
+                              : errorSkillCode
+                              ? `${selectedSkill} · Choose error`
+                              : `${selectedSkill} · ${SKILL_LABELS[selectedSkill]}`}
+                          </span>
+                        </>
+                      )}
                     </span>
                   }
                   onBack={() => {
-                    if (errorSkillCode) setErrorSkillCode(null)
+                    if (attackErrorSelection === 'blockers') {
+                      setAttackErrorSelection('outcomes')
+                    } else if (attackErrorSelection === 'outcomes') {
+                      setAttackErrorSelection(null)
+                      setErrorSkillCode(null)
+                    } else if (attackErrorSelection === 'touch') {
+                      setAttackErrorSelection(null)
+                    } else if (errorSkillCode) setErrorSkillCode(null)
                     else setSelectedSkill(null)
                   }}
-                  backLabel={errorSkillCode ? 'Back to quality' : 'Back to skills'}
+                  backLabel={
+                    attackErrorSelection === 'blockers'
+                      ? 'Back to outcomes'
+                      : attackErrorSelection === 'outcomes'
+                      ? 'Back to quality'
+                      : attackErrorSelection === 'touch'
+                      ? 'Back to quality'
+                      : errorSkillCode
+                      ? 'Back to quality'
+                      : 'Back to skills'
+                  }
                   disabled={busy}
                   items={
-                    errorSkillCode
+                    attackErrorSelection === 'blockers'
+                      ? frontRowBlockers.map((blocker) => ({
+                          label: `#${blocker.number}`,
+                          detail: blocker.name || blocker.position || 'Blocker',
+                          onClick: () => void commitBlockedAttack(blocker.id),
+                        }))
+                      : attackErrorSelection === 'touch'
+                      ? [
+                          {
+                            label: 'RET',
+                            detail: 'Ball retrieved',
+                            onClick: () => chooseBlockTouch(false),
+                          },
+                          {
+                            label: 'OPP',
+                            detail: 'Ball on opposite court',
+                            onClick: () => chooseBlockTouch(true),
+                          },
+                        ]
+                      : attackErrorSelection === 'outcomes'
+                      ? [
+                          {
+                            label: 'BLK',
+                            detail: 'Blocked',
+                            onClick: () => chooseAttackError('blocked'),
+                          },
+                          {
+                            label: 'OUT',
+                            detail: 'Out',
+                            onClick: () => chooseAttackError('attack_out'),
+                          },
+                          {
+                            label: 'NET',
+                            detail: 'Into the net',
+                            onClick: () => chooseAttackError('attack_into_net'),
+                          },
+                          {
+                            label: 'NET V',
+                            detail: 'Net violation',
+                            onClick: () => chooseAttackError('net_touch'),
+                          },
+                          {
+                            label: 'PLY V',
+                            detail: 'Player violation',
+                            onClick: () => chooseAttackError('violation'),
+                          },
+                        ]
+                      : errorSkillCode
                       ? errorTypes.map((type) => ({
                           label: ERROR_TYPE_SHORT_LABELS[type],
                           detail: ERROR_TYPE_LABELS[type],
@@ -735,12 +899,13 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                     </span>
                   }
                   items={[
-                    ...SKILLS.map((code) => ({
+                    ...CONTACT_SKILLS.map((code) => ({
                       label: code,
                       detail: SKILL_LABELS[code],
                       onClick: () => {
                         setSelectedSkill(code)
                         setErrorSkillCode(null)
+                        setAttackErrorSelection(null)
                         setGenericErrorSelection(false)
                       },
                     })),
@@ -750,6 +915,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                       onClick: () => {
                         setSelectedSkill(null)
                         setErrorSkillCode(null)
+                        setAttackErrorSelection(null)
                         setGenericErrorSelection(true)
                       },
                     },
@@ -777,6 +943,7 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                   onClick={() => {
                     setSelectedSkill(code)
                     setErrorSkillCode(null)
+                    setAttackErrorSelection(null)
                   }}
                 >
                   {code} — {SKILL_LABELS[code]}
@@ -910,9 +1077,21 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                         <thead className="text-xs uppercase text-slate-400">
                           <tr>
                             <th className="py-2 pr-3 font-medium">Player</th>
-                            <th className="px-3 py-2 text-right font-medium">Points (#)</th>
-                            <th className="px-3 py-2 text-right font-medium">Errors (/)</th>
-                            <th className="py-2 pl-3 text-right font-medium">Attempts</th>
+                            {statisticsTab === 'B' ? (
+                              <th className="px-3 py-2 text-right font-medium">
+                                Kill blocks
+                              </th>
+                            ) : (
+                              <>
+                                <th className="px-3 py-2 text-right font-medium">
+                                  Points (#)
+                                </th>
+                                <th className="px-3 py-2 text-right font-medium">
+                                  Errors (/)
+                                </th>
+                                <th className="py-2 pl-3 text-right font-medium">Attempts</th>
+                              </>
+                            )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700">
@@ -928,15 +1107,23 @@ export default function LiveTracker({ match, set, home, away }: Props) {
                             return (
                               <tr key={`${stats.teamId}:${stats.playerId ?? 'unassigned'}`}>
                                 <td className="py-2 pr-3 font-medium">{playerName}</td>
-                                <td className="px-3 py-2 text-right tabular-nums">
-                                  {stats.points}
-                                </td>
-                                <td className="px-3 py-2 text-right tabular-nums">
-                                  {stats.errors}
-                                </td>
-                                <td className="py-2 pl-3 text-right tabular-nums">
-                                  {stats.attempts}
-                                </td>
+                                {statisticsTab === 'B' ? (
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    {stats.points}
+                                  </td>
+                                ) : (
+                                  <>
+                                    <td className="px-3 py-2 text-right tabular-nums">
+                                      {stats.points}
+                                    </td>
+                                    <td className="px-3 py-2 text-right tabular-nums">
+                                      {stats.errors}
+                                    </td>
+                                    <td className="py-2 pl-3 text-right tabular-nums">
+                                      {stats.attempts}
+                                    </td>
+                                  </>
+                                )}
                               </tr>
                             )
                           })}
